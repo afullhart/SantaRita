@@ -11,7 +11,7 @@ from scipy.ndimage import distance_transform_edt, label
 # USER INPUTS
 # ====================================================================
 # Swap this path depending on whether you are running Sentinel-2 (10m) or Landsat (30m)
-INPUT_GEE_SHAPEFILE = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject\Data\SRER_Model_Grid_Input_Shp\SRER_Grid.shp'
+INPUT_GEE_SHAPEFILE = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject\Data\SRER_Grid_LandSat\SRER_Grid_LandSat.shp'
 
 # Two 5cm classified mosaics
 MAY_TIFF = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject\Data\SRER_Classified_May_2019_UTM12N_Mosaic.tif'
