@@ -1,368 +1,606 @@
-import arcpy
-import os
-import numpy as np
-from scipy.ndimage import label, distance_transform_edt
+import atexit
 import concurrent.futures
-import multiprocessing
+import logging
+import os
+import time
+import arcpy
+import numpy as np
+from scipy.ndimage import distance_transform_edt, label
 
 # ====================================================================
 # USER INPUTS
 # ====================================================================
-out_gdb = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject1\MyProject1.gdb'
+# Update PROJECT_DIR / GDB_NAME to 'MyProject' if you moved these feature classes there
+PROJECT_DIR = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject1'
+GDB_NAME = 'MyProject1.gdb'
+
+OUT_GDB = os.path.join(PROJECT_DIR, GDB_NAME)
+DATA_DIR = os.path.join(PROJECT_DIR, 'Data')
+LOG_FILE = os.path.join(PROJECT_DIR, 'RandomLines_Processing.log')
 
 # --- INPUT FOOTPRINTS ---
-in_nri_plots = os.path.join(out_gdb, 'SRER_NRI_Plots_110m')
-in_grid_10m = os.path.join(out_gdb, 'SRER_Grid_10m')
-in_grid_30m = os.path.join(out_gdb, 'SRER_Grid_30m')
+IN_NRI_PLOTS = os.path.join(OUT_GDB, 'SRER_NRI_Plots_110m')
+IN_GRID_10M = os.path.join(OUT_GDB, 'SRER_Grid_10m')
+IN_GRID_30M = os.path.join(OUT_GDB, 'SRER_Grid_30m')
 
 # --- OUTPUT FEATURE CLASSES (Random Lines Base) ---
-out_nri_plots = os.path.join(out_gdb, 'SRER_NRI_Plots_110m_RandomLines')
-out_grid_10m = os.path.join(out_gdb, 'SRER_Grid_10m_RandomLines')
-out_grid_30m = os.path.join(out_gdb, 'SRER_Grid_30m_RandomLines')
+OUT_NRI_PLOTS = os.path.join(OUT_GDB, 'SRER_NRI_Plots_110m_RandomLines')
+OUT_GRID_10M = os.path.join(OUT_GDB, 'SRER_Grid_10m_RandomLines')
+OUT_GRID_30M = os.path.join(OUT_GDB, 'SRER_Grid_30m_RandomLines')
 
-may_tiff = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject1\Data\SRER_Classified_May_2019_UTM12N_Mosaic.tif'
-sep_tiff = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject1\Data\SRER_Classified_Sep_2019_UTM12N_Mosaic.tif'
+# --- TWO 5cm CLASSIFIED MOSAICS ---
+MAY_TIFF = os.path.join(DATA_DIR, 'SRER_Classified_May_2019_UTM12N_Mosaic.tif')
+SEP_TIFF = os.path.join(DATA_DIR, 'SRER_Classified_Sep_2019_UTM12N_Mosaic.tif')
 
 # --- SAMPLING DESIGN INCREMENTS ---
 PT_INCS = [3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 200, 300, 500, 700, 1000, 5000, 10000]
 LN_INCS = [3, 5, 7, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 1500, 3000]
 
+# --- PROCESSING & CLASS SETTINGS ---
+MAX_WORKERS = min(6, os.cpu_count() or 1)
+BASE_SEED = 20260101  # Ensures reproducible, independent RNG streams across CPU cores
+CIRCLE_RADIUS_M = 55.0
+
+NODATA_SENTINEL = 0
+HERB_VALUE = 1
+WOODY_VALUE = 2
+BARE_VALUE = 3
+SHADOW_VALUE = 4
+VALID_CLASSES = (HERB_VALUE, WOODY_VALUE, BARE_VALUE, SHADOW_VALUE)
+
+# 8-connectivity kernel matching Model_FeatureClass.py and GEE's eightConnected: true
+STRUCTURE_8 = np.ones((3, 3), dtype=np.int8)
+
+# Per-worker cached arcpy.Raster handles and extents
+_RASTERS = {}
+
+
 # ====================================================================
-# WORKER FUNCTION (Runs on multiple cores)
+# WORKER HELPERS (Pure ArcPy + NumPy + SciPy)
 # ====================================================================
+def _clear_worker_rasters():
+    _RASTERS.clear()
+
+
+def init_worker(tiff_map):
+    """Instantiate each seasonal arcpy.Raster handle once per worker process."""
+    for season_key, path in tiff_map.items():
+        ras = arcpy.Raster(path)
+        ext = ras.extent
+        _RASTERS[season_key] = (ras, (ext.XMin, ext.YMin, ext.XMax, ext.YMax))
+    atexit.register(_clear_worker_rasters)
+
+
+def extract_gap_lengths_m(mask_2d, cell_size):
+    """Vectorized run-length extraction along rows of a 2D boolean mask."""
+    padded = np.pad(mask_2d, ((0, 0), (1, 1)), mode='constant', constant_values=False)
+    diffs = np.diff(padded.astype(np.int8), axis=1)
+    starts = np.nonzero(diffs == 1)[1]
+    ends = np.nonzero(diffs == -1)[1]
+    if starts.size == 0:
+        return np.empty(0, dtype=np.float64)
+    return (ends - starts).astype(np.float64) * cell_size
+
+
+def bin_gap_fractions(gaps_m, total_length_m):
+    """Bin rounded gap lengths into contiguous intervals with zero floating-point dead zones."""
+    if total_length_m <= 0.0 or gaps_m.size == 0:
+        return [0.0, 0.0, 0.0, 0.0, 0.0]
+
+    gaps = np.round(gaps_m, 4)
+    return [
+        float(np.sum(gaps[gaps < 0.25]) / total_length_m * 100.0),
+        float(np.sum(gaps[(gaps >= 0.25) & (gaps <= 0.50)]) / total_length_m * 100.0),
+        float(np.sum(gaps[(gaps > 0.50) & (gaps <= 1.00)]) / total_length_m * 100.0),
+        float(np.sum(gaps[(gaps > 1.00) & (gaps <= 2.00)]) / total_length_m * 100.0),
+        float(np.sum(gaps[gaps > 2.00]) / total_length_m * 100.0),
+    ]
+
+
 def process_grid_cell(data_packet):
-    oid, season, xmin, ymin, xmax, ymax, tiff_path, c_size, is_circle = data_packet
-    
-    target_value = 3  
-    herb_value = 1
-    woody_value = 2
-    
+    """Compute exact 2D metrics, 1m radial point samples, and continuous radial CGF for one plot-season."""
+    plot_id, season, cx, cy, xmin, ymin, xmax, ymax, season_key, c_size, is_circle = data_packet
+
     try:
-        lower_left = arcpy.Point(xmin, ymin)
-        ncols = int(round((xmax - xmin) / c_size))
-        nrows = int(round((ymax - ymin) / c_size))
-        
-        main_array = arcpy.RasterToNumPyArray(tiff_path, lower_left, ncols, nrows)
-        
-        # Convert shadow (4) to herb cover (1)
-        main_array[main_array == 4] = herb_value
-        
-        # --- CIRCULAR MASKING LOGIC ---
+        ras, (r_xmin, r_ymin, r_xmax, r_ymax) = _RASTERS[season_key]
+
+        # Clamp read bounds to the mosaic extent so RasterToNumPyArray stays in bounds
+        ixmin = max(xmin, r_xmin)
+        iymin = max(ymin, r_ymin)
+        ixmax = min(xmax, r_xmax)
+        iymax = min(ymax, r_ymax)
+
+        if ixmax <= ixmin or iymax <= iymin:
+            return plot_id, season, None, 'Plot extent falls outside mosaic bounds'
+
+        ncols = int(round((ixmax - ixmin) / c_size))
+        nrows = int(round((iymax - iymin) / c_size))
+
+        if ncols <= 0 or nrows <= 0:
+            return plot_id, season, None, f'Degenerate raster window ({ncols}x{nrows})'
+
+        lower_left = arcpy.Point(ixmin, iymin)
+
+        # nodata_to_value=0 avoids overflow on U8 mosaics; valid pixels filtered explicitly below
+        data = arcpy.RasterToNumPyArray(
+            ras,
+            lower_left_corner=lower_left,
+            ncols=ncols,
+            nrows=nrows,
+            nodata_to_value=NODATA_SENTINEL,
+        ).copy()
+
+        if data.ndim == 3:
+            data = data[0]
+
+        actual_rows, actual_cols = data.shape
+        if actual_rows == 0 or actual_cols == 0:
+            return plot_id, season, None, 'Empty array returned by RasterToNumPyArray'
+
+        # --- PLOT GEOMETRY MASK ---
         if is_circle:
-            Y, X = np.ogrid[:nrows, :ncols]
-            center_r, center_c = nrows / 2.0, ncols / 2.0
-            dist_from_center = np.sqrt((X - center_c)**2 + (Y - center_r)**2) * c_size
-            mask = dist_from_center <= 55.0
-            
-            is_bare = (main_array == target_value) & mask
-            total_pixels = np.sum(mask) 
-            main_array[~mask] = 0 
+            # Center circle on the true polygon centroid (pixel-center coordinates)
+            Y, X = np.ogrid[:actual_rows, :actual_cols]
+            top_y = iymin + actual_rows * c_size
+            center_c = (cx - ixmin) / c_size - 0.5
+            center_r = (top_y - cy) / c_size - 0.5
+            dist_from_center = np.hypot(X - center_c, Y - center_r) * c_size
+            plot_mask = dist_from_center <= CIRCLE_RADIUS_M
         else:
-            mask = np.ones_like(main_array, dtype=bool)
-            is_bare = (main_array == target_value)
-            total_pixels = main_array.size
-            
-        if total_pixels == 0:
-            return oid, season, None
+            plot_mask = np.ones((actual_rows, actual_cols), dtype=bool)
+
+        # Restrict valid pixels to recognized classes (1=herb, 2=woody, 3=bare, 4=shadow) inside plot
+        valid_mask = plot_mask & np.isin(data, VALID_CLASSES)
+        valid_pixels = int(np.count_nonzero(valid_mask))
+
+        if valid_pixels == 0:
+            return plot_id, season, None, 'No valid classified pixels inside plot'
+
+        # Reclassify shadow (4) to herbaceous (1) strictly in memory for all calculations
+        data[data == SHADOW_VALUE] = HERB_VALUE
+
+        is_bare = (data == BARE_VALUE) & valid_mask
+        is_herb = (data == HERB_VALUE) & valid_mask
+        is_woody = (data == WOODY_VALUE) & valid_mask
+        is_obstacle = is_herb | is_woody
+
+        bare_pixels = int(np.count_nonzero(is_bare))
+        herb_pixels = int(np.count_nonzero(is_herb))
+        woody_pixels = int(np.count_nonzero(is_woody))
 
         # ==========================================
-        # 1. EXACT METRICS CALCULATION
+        # 1. EXACT 2D METRICS
         # ==========================================
-        bgr_percent = (np.sum(is_bare) / total_pixels) * 100
+        bgr_percent = float((bare_pixels / valid_pixels) * 100.0)
+        herb_pct_exact = float((herb_pixels / valid_pixels) * 100.0)
+        woody_pct_exact = float((woody_pixels / valid_pixels) * 100.0)
+        hw_ratio_exact = float(herb_pixels / woody_pixels) if woody_pixels > 0 else None
 
-        structure = np.ones((3, 3), dtype=int)
-        labeled_array, num_features = label(is_bare, structure=structure)
-        if num_features > 0:
-            counts = np.bincount(labeled_array.ravel())
-            max_patch_pixels = np.max(counts[1:]) if len(counts) > 1 else 0
-            lpi_percent = (max_patch_pixels / total_pixels) * 100
+        # Largest Patch Index (8-connected)
+        if bare_pixels > 0:
+            labeled_array, num_features = label(is_bare, structure=STRUCTURE_8)
+            if num_features > 0:
+                counts = np.bincount(labeled_array.ravel())
+                max_patch_pixels = int(counts[1:].max()) if counts.size > 1 else 0
+                lpi_percent = float((max_patch_pixels / valid_pixels) * 100.0)
+            else:
+                lpi_percent = 0.0
         else:
             lpi_percent = 0.0
 
-        dist_array = distance_transform_edt(is_bare) * c_size
-        mean_fetch_exact = np.mean(dist_array[mask]) if is_circle else np.mean(dist_array)
+        # Mean Fetch with ALL plot edges (10m square, 30m square, and 55m circle)
+        # treated uniformly as vegetation barriers via a 1-pixel False exterior pad.
+        # Internal NoData pixels remain True so they never act as false obstacles.
+        edt_input = (~is_obstacle) & plot_mask
+        padded_edt = np.pad(edt_input, pad_width=1, mode='constant', constant_values=False)
+        dist_array = distance_transform_edt(padded_edt)[1:-1, 1:-1] * c_size
+        mean_fetch_exact = float(np.mean(dist_array[valid_mask]))
 
-        if is_circle:
-            herb_px = np.sum((main_array == herb_value) & mask)
-            woody_px = np.sum((main_array == woody_value) & mask)
-        else:
-            herb_px = np.sum(main_array == herb_value)
-            woody_px = np.sum(main_array == woody_value)
-
-        herb_pct_exact = (float(herb_px) / float(total_pixels)) * 100
-        woody_pct_exact = (float(woody_px) / float(total_pixels)) * 100
-        hw_ratio_exact = (float(herb_px) / float(woody_px)) if woody_px > 0 else None
-
-        horizontal_transects = [main_array[i, :] for i in range(nrows)]
-        vertical_transects = [main_array[:, j] for j in range(ncols)]
-        all_transects = horizontal_transects + vertical_transects
-        
-        total_transect_length_m = 2 * (total_pixels * c_size) if is_circle else len(all_transects) * (ncols * c_size)
-        all_gap_lengths = []
-        
-        for t in all_transects:
-            is_gap = (t == target_value)
-            padded = np.concatenate(([False], is_gap, [False]))
-            diffs = np.diff(padded.astype(int))
-            starts = np.where(diffs == 1)[0]
-            ends = np.where(diffs == -1)[0]
-            all_gap_lengths.extend((ends - starts) * c_size)
-
-        all_gap_lengths = np.array(all_gap_lengths)
-
-        if total_transect_length_m > 0:
-            f_0_24   = (np.sum(all_gap_lengths[(all_gap_lengths < 0.25)]) / total_transect_length_m) * 100
-            f_25_50  = (np.sum(all_gap_lengths[(all_gap_lengths >= 0.25) & (all_gap_lengths <= 0.50)]) / total_transect_length_m) * 100
-            f_51_100 = (np.sum(all_gap_lengths[(all_gap_lengths >= 0.51) & (all_gap_lengths <= 1.00)]) / total_transect_length_m) * 100
-            f_101_200= (np.sum(all_gap_lengths[(all_gap_lengths >= 1.01) & (all_gap_lengths <= 2.00)]) / total_transect_length_m) * 100
-            f_gt_200 = (np.sum(all_gap_lengths[(all_gap_lengths > 2.00)]) / total_transect_length_m) * 100
-        else:
-            f_0_24 = f_25_50 = f_51_100 = f_101_200 = f_gt_200 = 0.0
+        # Exact Exhaustive Canopy Gap Fractions (vectorized, exact valid transect length)
+        total_transect_length_m = 2.0 * valid_pixels * c_size
+        h_gaps = extract_gap_lengths_m(is_bare, c_size)
+        v_gaps = extract_gap_lengths_m(is_bare.T, c_size)
+        exact_gap_fracs = bin_gap_fractions(np.concatenate((h_gaps, v_gaps)), total_transect_length_m)
 
         output_metrics = [
-            bgr_percent, lpi_percent, mean_fetch_exact, hw_ratio_exact, 
-            herb_pct_exact, woody_pct_exact,
-            f_0_24, f_25_50, f_51_100, f_101_200, f_gt_200
+            bgr_percent,
+            lpi_percent,
+            mean_fetch_exact,
+            hw_ratio_exact,
+            herb_pct_exact,
+            woody_pct_exact,
+            *exact_gap_fracs,
         ]
 
-        # Shared setup for geometric helpers
-        valid_y, valid_x = np.where(mask)
-        num_valid_starts = len(valid_y)
+        # Deterministic, independent RNG per (plot_id, season)
+        season_salt = 1 if season_key == 'may' else 2
+        rng = np.random.default_rng([BASE_SEED, int(plot_id), season_salt])
+
+        valid_y, valid_x = np.nonzero(valid_mask)
+        num_valid_starts = valid_y.size
+        max_diag_px = int(np.ceil(np.hypot(actual_rows, actual_cols))) + 2
 
         # ==========================================
         # 2. 1M INTERVAL RANDOM LINE SAMPLING (0-360 Radials)
         # ==========================================
-        def get_radial_point_samples(target_m, interval_m=1.0):
-            """Generates a true 0-360 degree radial line and extracts points at fixed intervals."""
-            target_pts = int(round(target_m / interval_m))
-            collected_pts, collected_fetch = [], []
-            collected_herb, collected_woody = [], []
-            
-            pts_gathered = 0
-            while pts_gathered < target_pts and num_valid_starts > 0:
-                r_idx = np.random.randint(0, num_valid_starts)
-                cy, cx = valid_y[r_idx], valid_x[r_idx]
-                angle = np.random.uniform(0, 2 * np.pi)
-                
-                step_px = interval_m / c_size
-                curr_step = 0
-                
-                while pts_gathered < target_pts:
-                    py = int(round(cy + (curr_step * step_px) * np.sin(angle)))
-                    px = int(round(cx + (curr_step * step_px) * np.cos(angle)))
-                    
-                    if py < 0 or py >= nrows or px < 0 or px >= ncols or not mask[py, px]:
-                        break 
-                        
-                    collected_pts.append(is_bare[py, px])
-                    collected_fetch.append(dist_array[py, px])
-                    collected_herb.append(main_array[py, px] == herb_value)
-                    collected_woody.append(main_array[py, px] == woody_value)
-                    
-                    pts_gathered += 1
-                    curr_step += 1
-                    
-            return np.array(collected_pts), np.array(collected_fetch), np.array(collected_herb), np.array(collected_woody)
+        step_px_1m = 1.0 / c_size
+        max_pt_steps = int(np.ceil(max_diag_px / step_px_1m)) + 2
+        pt_step_offsets = np.arange(max_pt_steps, dtype=np.float64) * step_px_1m
+
+        def get_radial_point_samples(target_pts):
+            out_bare = np.empty(target_pts, dtype=bool)
+            out_fetch = np.empty(target_pts, dtype=np.float64)
+            out_herb = np.empty(target_pts, dtype=bool)
+            out_woody = np.empty(target_pts, dtype=bool)
+            collected = 0
+
+            while collected < target_pts:
+                r_idx = rng.integers(0, num_valid_starts)
+                cy_px, cx_px = valid_y[r_idx], valid_x[r_idx]
+                angle = rng.uniform(0.0, 2.0 * np.pi)
+
+                rem = target_pts - collected
+                s = pt_step_offsets[:rem]
+                py = np.rint(cy_px + s * np.sin(angle)).astype(np.int32)
+                px = np.rint(cx_px + s * np.cos(angle)).astype(np.int32)
+
+                in_bounds = (py >= 0) & (py < actual_rows) & (px >= 0) & (px < actual_cols)
+                if not np.all(in_bounds):
+                    cut = int(np.argmax(~in_bounds))
+                    py, px = py[:cut], px[:cut]
+
+                if py.size == 0:
+                    continue
+
+                valid_ray = valid_mask[py, px]
+                if not np.all(valid_ray):
+                    cut = int(np.argmax(~valid_ray))
+                    py, px = py[:cut], px[:cut]
+
+                n = py.size
+                if n > 0:
+                    out_bare[collected:collected + n] = is_bare[py, px]
+                    out_fetch[collected:collected + n] = dist_array[py, px]
+                    out_herb[collected:collected + n] = is_herb[py, px]
+                    out_woody[collected:collected + n] = is_woody[py, px]
+                    collected += n
+
+            return out_bare, out_fetch, out_herb, out_woody
 
         for n_pts in PT_INCS:
-            if num_valid_starts == 0:
-                output_metrics.extend([0.0, 0.0, None, 0.0, 0.0])
-                continue
-            
-            pts_bare, pts_fetch, pts_herb, pts_woody = get_radial_point_samples(target_m=float(n_pts), interval_m=1.0)
-            
-            if len(pts_bare) > 0:
-                smpl_bgr = (np.sum(pts_bare) / len(pts_bare)) * 100
-                smpl_fetch = np.mean(pts_fetch)
-                smpl_herb_count = np.sum(pts_herb)
-                smpl_woody_count = np.sum(pts_woody)
-                
-                smpl_hw_ratio = (float(smpl_herb_count) / float(smpl_woody_count)) if smpl_woody_count > 0 else None
-                smpl_herb_pct = (float(smpl_herb_count) / len(pts_bare)) * 100
-                smpl_woody_pct = (float(smpl_woody_count) / len(pts_bare)) * 100
-            else:
-                smpl_bgr = smpl_fetch = smpl_herb_pct = smpl_woody_pct = 0.0
-                smpl_hw_ratio = None
-                
+            pts_bare, pts_fetch, pts_herb, pts_woody = get_radial_point_samples(int(n_pts))
+            n_total = float(pts_bare.size)
+
+            smpl_bgr = float(np.count_nonzero(pts_bare) / n_total * 100.0)
+            smpl_fetch = float(np.mean(pts_fetch))
+            smpl_herb_count = int(np.count_nonzero(pts_herb))
+            smpl_woody_count = int(np.count_nonzero(pts_woody))
+
+            smpl_hw_ratio = float(smpl_herb_count / smpl_woody_count) if smpl_woody_count > 0 else None
+            smpl_herb_pct = float(smpl_herb_count / n_total * 100.0)
+            smpl_woody_pct = float(smpl_woody_count / n_total * 100.0)
+
             output_metrics.extend([smpl_bgr, smpl_fetch, smpl_hw_ratio, smpl_herb_pct, smpl_woody_pct])
 
         # ==========================================
-        # 3. CONTINUOUS LINE-INTERCEPT (0-360 Radial CGF)
+        # 3. CONTINUOUS RADIAL GAP SAMPLING (0-360 Radials)
         # ==========================================
-        def get_radial_continuous_samples(target_px):
-            """Generates continuous pixel chunks along true 0-360 degree radial vectors."""
-            collected_px = 0
-            chunks_main = []
-            
-            while collected_px < target_px and num_valid_starts > 0:
-                r_idx = np.random.randint(0, num_valid_starts)
-                cy, cx = valid_y[r_idx], valid_x[r_idx]
-                angle = np.random.uniform(0, 2 * np.pi)
-                
-                curr_step = 0
-                rem_px = target_px - collected_px
-                chunk = []
-                
-                while curr_step < rem_px:
-                    py = int(round(cy + curr_step * np.sin(angle)))
-                    px = int(round(cx + curr_step * np.cos(angle)))
-                    
-                    if py < 0 or py >= nrows or px < 0 or px >= ncols or not mask[py, px]:
-                        break
-                        
-                    chunk.append(main_array[py, px])
-                    curr_step += 1
-                    
-                if chunk:
-                    chunks_main.append(np.array(chunk))
-                    collected_px += len(chunk)
-                    
-            return chunks_main
+        px_step_offsets = np.arange(max_diag_px, dtype=np.float64)
+
+        def get_radial_continuous_gaps(target_px):
+            collected = 0
+            gap_parts = []
+
+            while collected < target_px:
+                r_idx = rng.integers(0, num_valid_starts)
+                cy_px, cx_px = valid_y[r_idx], valid_x[r_idx]
+                angle = rng.uniform(0.0, 2.0 * np.pi)
+
+                rem = target_px - collected
+                s = px_step_offsets[:rem]
+                py = np.rint(cy_px + s * np.sin(angle)).astype(np.int32)
+                px = np.rint(cx_px + s * np.cos(angle)).astype(np.int32)
+
+                in_bounds = (py >= 0) & (py < actual_rows) & (px >= 0) & (px < actual_cols)
+                if not np.all(in_bounds):
+                    cut = int(np.argmax(~in_bounds))
+                    py, px = py[:cut], px[:cut]
+
+                if py.size == 0:
+                    continue
+
+                valid_ray = valid_mask[py, px]
+                if not np.all(valid_ray):
+                    cut = int(np.argmax(~valid_ray))
+                    py, px = py[:cut], px[:cut]
+
+                n = py.size
+                if n > 0:
+                    ray_bare = is_bare[py, px]
+                    padded_ray = np.empty(n + 2, dtype=np.int8)
+                    padded_ray[0] = 0
+                    padded_ray[1:-1] = ray_bare
+                    padded_ray[-1] = 0
+                    diffs = np.diff(padded_ray)
+                    starts = np.nonzero(diffs == 1)[0]
+                    ends = np.nonzero(diffs == -1)[0]
+                    if starts.size > 0:
+                        gap_parts.append((ends - starts).astype(np.float64) * c_size)
+                    collected += n
+
+            all_gaps = np.concatenate(gap_parts) if gap_parts else np.empty(0, dtype=np.float64)
+            actual_length_m = collected * c_size
+            return all_gaps, actual_length_m
 
         for L_meters in LN_INCS:
             req_px = int(round(L_meters / c_size))
-            chunks_main = get_radial_continuous_samples(req_px)
-            
-            all_gaps = []
-            actual_L = 0
-            
-            for chunk in chunks_main:
-                is_gap = (chunk == target_value)
-                padded = np.concatenate(([False], is_gap, [False]))
-                diffs = np.diff(padded.astype(int))
-                starts = np.where(diffs == 1)[0]
-                ends = np.where(diffs == -1)[0]
-                all_gaps.extend((ends - starts) * c_size)
-                actual_L += len(chunk) * c_size
-                
-            all_gaps = np.array(all_gaps)
-            
-            if actual_L > 0:
-                s_0_24   = (np.sum(all_gaps[(all_gaps < 0.25)]) / actual_L) * 100
-                s_25_50  = (np.sum(all_gaps[(all_gaps >= 0.25) & (all_gaps <= 0.50)]) / actual_L) * 100
-                s_51_100 = (np.sum(all_gaps[(all_gaps >= 0.51) & (all_gaps <= 1.00)]) / actual_L) * 100
-                s_101_200= (np.sum(all_gaps[(all_gaps >= 1.01) & (all_gaps <= 2.00)]) / actual_L) * 100
-                s_gt_200 = (np.sum(all_gaps[(all_gaps > 2.00)]) / actual_L) * 100
-                output_metrics.extend([s_0_24, s_25_50, s_51_100, s_101_200, s_gt_200])
-            else:
-                output_metrics.extend([0.0, 0.0, 0.0, 0.0, 0.0])
+            all_gaps, actual_L = get_radial_continuous_gaps(req_px)
+            output_metrics.extend(bin_gap_fractions(all_gaps, actual_L))
 
-        return oid, season, output_metrics
-        
-    except Exception as e:
-        return oid, season, None
+        return plot_id, season, output_metrics, None
+
+    except Exception as exc:
+        return plot_id, season, None, f'{type(exc).__name__}: {exc}'
+
+
+# ====================================================================
+# MAIN HELPERS
+# ====================================================================
+def setup_logging(log_path):
+    logger = logging.getLogger('srer_random_lines')
+    logger.setLevel(logging.INFO)
+    logger.handlers.clear()
+
+    fmt = logging.Formatter('%(asctime)s [%(levelname)s] %(message)s', datefmt='%Y-%m-%d %H:%M:%S')
+
+    ch = logging.StreamHandler()
+    ch.setFormatter(fmt)
+    logger.addHandler(ch)
+
+    fh = logging.FileHandler(log_path, mode='w', encoding='utf-8')
+    fh.setFormatter(fmt)
+    logger.addHandler(fh)
+    return logger
+
+
+def validate_mosaics(tiff_map, logger):
+    """Verify CRS, square pixels, NoData conflict, and matching resolution."""
+    ref_epsg = None
+    ref_cell_size = None
+
+    for key, path in tiff_map.items():
+        if not os.path.exists(path):
+            raise FileNotFoundError(f'Missing mosaic for "{key}": {path}')
+
+        ras = arcpy.Raster(path)
+        sr = ras.spatialReference
+        if sr is None or sr.name == 'Unknown':
+            raise ValueError(f'Mosaic "{key}" has no defined CRS: {path}')
+
+        if ras.noDataValue in VALID_CLASSES:
+            raise ValueError(
+                f'Mosaic "{key}" has nodata={ras.noDataValue}, conflicting with classes {VALID_CLASSES}.'
+            )
+
+        epsg = sr.factoryCode
+        if epsg != 32612:
+            logger.warning('Mosaic "%s" reports EPSG=%s (%s), expected 32612.', key, epsg, sr.name)
+
+        res_x = float(ras.meanCellWidth)
+        res_y = float(ras.meanCellHeight)
+        if abs(res_x - res_y) > 1e-6:
+            raise ValueError(f'Mosaic "{key}" has non-square pixels: {res_x} x {res_y}')
+
+        logger.info(
+            'Validated %s mosaic | CRS=%s (EPSG:%s) | res=%.6fm | pixelType=%s | nodata=%s | size=%dx%d',
+            key.upper(),
+            sr.name,
+            epsg,
+            res_x,
+            ras.pixelType,
+            ras.noDataValue,
+            ras.width,
+            ras.height,
+        )
+
+        if ref_cell_size is None:
+            ref_epsg = epsg
+            ref_cell_size = res_x
+        else:
+            if epsg != ref_epsg:
+                raise ValueError(f'CRS mismatch between mosaics: EPSG:{ref_epsg} vs EPSG:{epsg}')
+            if abs(res_x - ref_cell_size) > 1e-6:
+                raise ValueError(f'Cell size mismatch between mosaics: {ref_cell_size} vs {res_x}')
+
+    return ref_cell_size
+
+
+def build_metric_field_names():
+    fields = [
+        'BGR_Exact', 'LPI_Exact', 'Fetch_Exact', 'HW_Ratio_Exact', 'Herb_Pct_Exact', 'Woody_Pct_Exact',
+        'Gap_0_24_Exact', 'Gap_25_50_Exact', 'Gap_51_100_Exact', 'Gap_101_200_Exact', 'Gap_gt_200_Exact',
+    ]
+    for pt in PT_INCS:
+        fields.extend([
+            f'BGR_pt_{pt}', f'Fetch_pt_{pt}', f'HW_Ratio_pt_{pt}',
+            f'Herb_Pct_pt_{pt}', f'Woody_Pct_pt_{pt}',
+        ])
+    for ln in LN_INCS:
+        fields.extend([
+            f'Gap_0_24_L_{ln}', f'Gap_25_50_L_{ln}', f'Gap_51_100_L_{ln}',
+            f'Gap_101_200_L_{ln}', f'Gap_gt_200_L_{ln}',
+        ])
+    return fields
+
 
 # ====================================================================
 # EXECUTION LOGIC
 # ====================================================================
-def calculate_metrics_for_fc(in_fc, out_fc, cell_size, is_circle=False):
+def calculate_metrics_for_fc(in_fc, out_fc, cell_size, tiff_map, logger, is_circle=False):
     fc_name = os.path.basename(out_fc)
-    print(f'\n--- Processing Seasonal Metrics & Random Line Intercepts for {fc_name} ---')
+    logger.info('=' * 60)
+    logger.info('Processing %s (circle=%s)', fc_name, is_circle)
 
+    if not arcpy.Exists(in_fc):
+        logger.error('Input feature class does not exist: %s. Skipping.', in_fc)
+        return False
+
+    sr_utm12n = arcpy.SpatialReference(32612)
+    in_sr = arcpy.Describe(in_fc).spatialReference
+    needs_project = (in_sr is None) or (in_sr.factoryCode != 32612)
+    if needs_project:
+        logger.info('Input CRS is %s; projecting geometries on the fly to EPSG:32612.', in_sr.name if in_sr else 'Unknown')
+
+    # Deduplicate physical plot geometries so each unique plot gets EXACTLY 2 rows (1 May, 1 Sep),
+    # even if in_fc already had temporal May/Sep pairs added by Sampling_FeatureClass.py.
     shapes_dict = {}
+    seen_geom_keys = set()
     tasks = []
-    
+    raw_row_count = 0
+    duplicate_count = 0
+
     with arcpy.da.SearchCursor(in_fc, ['OID@', 'SHAPE@']) as cursor:
         for oid, geom in cursor:
-            shapes_dict[oid] = geom
-            ext = geom.extent
-            
-            min_x = round(ext.XMin / 10.0) * 10.0
-            min_y = round(ext.YMin / 10.0) * 10.0
-            max_x = round(ext.XMax / 10.0) * 10.0
-            max_y = round(ext.YMax / 10.0) * 10.0
+            raw_row_count += 1
+            if geom is None:
+                continue
 
-            tasks.append((oid, 'May', min_x, min_y, max_x, max_y, may_tiff, cell_size, is_circle))
-            tasks.append((oid, 'Sep', min_x, min_y, max_x, max_y, sep_tiff, cell_size, is_circle))
+            geom_utm = geom.projectAs(sr_utm12n) if needs_project else geom
+            ext = geom_utm.extent
+            cx, cy = geom_utm.centroid.X, geom_utm.centroid.Y
 
+            geom_key = (
+                round(ext.XMin, 2),
+                round(ext.YMin, 2),
+                round(ext.XMax, 2),
+                round(ext.YMax, 2),
+                round(cx, 2),
+                round(cy, 2),
+                round(geom_utm.area, 1),
+            )
+            if geom_key in seen_geom_keys:
+                duplicate_count += 1
+                continue
+
+            seen_geom_keys.add(geom_key)
+            plot_id = len(shapes_dict) + 1
+            shapes_dict[plot_id] = geom_utm
+
+            # Preserve true footprint extent (no destructive 10m snap on 30m grids or 110m circles)
+            tasks.append((plot_id, 'May', cx, cy, ext.XMin, ext.YMin, ext.XMax, ext.YMax, 'may', cell_size, is_circle))
+            tasks.append((plot_id, 'Sep', cx, cy, ext.XMin, ext.YMin, ext.XMax, ext.YMax, 'sep', cell_size, is_circle))
+
+    unique_plots = len(shapes_dict)
     total_tasks = len(tasks)
-    print(f'  -> Built {total_tasks} extraction tasks.')
-    
-    print(f'  -> Spinning up {multiprocessing.cpu_count()} CPU cores...')
-    results_list = []
-    with concurrent.futures.ProcessPoolExecutor() as executor:
-        for count, result in enumerate(executor.map(process_grid_cell, tasks), 1):
-            oid, season, metrics = result
-            if metrics:
-                results_list.append((oid, season, metrics))
-            if count % 1000 == 0:
-                print(f'  -> Processed {count} / {total_tasks} tasks...')
+    logger.info(
+        'Read %d raw rows -> %d unique plots (%d duplicate rows skipped) -> %d seasonal tasks (%d May, %d Sep).',
+        raw_row_count,
+        unique_plots,
+        duplicate_count,
+        total_tasks,
+        unique_plots,
+        unique_plots,
+    )
 
-    print('  -> Constructing final feature class with all random line fields...')
-    
-    sr = arcpy.Describe(in_fc).spatialReference
+    if total_tasks == 0:
+        logger.warning('No valid geometries found in %s. Skipping.', in_fc)
+        return False
+
+    logger.info('Spinning up %d worker processes...', MAX_WORKERS)
+    results_list = []
+    failed_tasks = []
+    chunksize = max(1, min(25, total_tasks // (MAX_WORKERS * 4)))
+
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=MAX_WORKERS,
+        initializer=init_worker,
+        initargs=(tiff_map,),
+    ) as executor:
+        for count, (plot_id, season, metrics, err) in enumerate(
+            executor.map(process_grid_cell, tasks, chunksize=chunksize), 1
+        ):
+            if err is not None:
+                failed_tasks.append((plot_id, season, err))
+            elif metrics is not None:
+                results_list.append((plot_id, season, metrics))
+
+            if count % 250 == 0 or count == total_tasks:
+                logger.info(
+                    '  Progress: %d / %d tasks (%d succeeded, %d failed)',
+                    count,
+                    total_tasks,
+                    len(results_list),
+                    len(failed_tasks),
+                )
+
+    if failed_tasks:
+        logger.warning('Failed tasks for %s: %d', fc_name, len(failed_tasks))
+        for plot_id, season, err in failed_tasks[:15]:
+            logger.warning('  Plot_ID %s (%s) failed -> %s', plot_id, season, err)
+        if len(failed_tasks) > 15:
+            logger.warning('  ...and %d more failures.', len(failed_tasks) - 15)
+
+    # Sort so May and Sep rows for each Plot_ID appear cleanly together
+    results_list.sort(key=lambda item: (item[0], 0 if item[1] == 'May' else 1))
+
+    logger.info('Constructing output feature class: %s', out_fc)
     temp_out = r'memory\temp_metrics_fc'
-    
     if arcpy.Exists(temp_out):
         arcpy.management.Delete(temp_out)
-            
-    arcpy.management.CreateFeatureclass('memory', 'temp_metrics_fc', 'POLYGON', spatial_reference=sr)
-    
-    arcpy.management.AddField(temp_out, 'Season', 'TEXT')
-    
-    new_fields = [
-        'BGR_Exact', 'LPI_Exact', 'Fetch_Exact', 'HW_Ratio_Exact', 'Herb_Pct_Exact', 'Woody_Pct_Exact',
-        'Gap_0_24_Exact', 'Gap_25_50_Exact', 'Gap_51_100_Exact', 'Gap_101_200_Exact', 'Gap_gt_200_Exact'
-    ]
-    
-    for pt in PT_INCS:
-        new_fields.extend([f'BGR_pt_{pt}', f'Fetch_pt_{pt}', f'HW_Ratio_pt_{pt}', f'Herb_Pct_pt_{pt}', f'Woody_Pct_pt_{pt}'])
-        
-    for ln in LN_INCS:
-        new_fields.extend([
-            f'Gap_0_24_L_{ln}', f'Gap_25_50_L_{ln}', f'Gap_51_100_L_{ln}', 
-            f'Gap_101_200_L_{ln}', f'Gap_gt_200_L_{ln}'
-        ])
 
-    for field in new_fields:
-        arcpy.management.AddField(temp_out, field, 'DOUBLE')
+    arcpy.management.CreateFeatureclass('memory', 'temp_metrics_fc', 'POLYGON', spatial_reference=sr_utm12n)
 
-    insert_fields = ['SHAPE@', 'Season'] + new_fields
+    metric_fields = build_metric_field_names()
+    field_defs = [
+        ['Plot_ID', 'LONG'],
+        ['Season', 'TEXT', '', 10],
+    ] + [[f, 'DOUBLE'] for f in metric_fields]
+
+    # Single schema call instead of 183 sequential AddField calls
+    arcpy.management.AddFields(temp_out, field_defs)
+
+    insert_fields = ['SHAPE@', 'Plot_ID', 'Season'] + metric_fields
     with arcpy.da.InsertCursor(temp_out, insert_fields) as icursor:
-        for oid, season, metrics in results_list:
-            geom = shapes_dict[oid]
-            row_data = [geom, season] + metrics
-            icursor.insertRow(row_data)
+        for plot_id, season, metrics in results_list:
+            icursor.insertRow([shapes_dict[plot_id], plot_id, season] + metrics)
 
     arcpy.management.CopyFeatures(temp_out, out_fc)
     arcpy.management.Delete(temp_out)
-    
-    print(f'  -> Successfully created and updated {fc_name}!')
+
+    logger.info('Saved %d rows (%d unique plots x 2 seasons) to %s.', len(results_list), unique_plots, out_fc)
+    return True
+
 
 if __name__ == '__main__':
-    arcpy.ResetEnvironments() 
+    start_time = time.perf_counter()
+    logger = setup_logging(LOG_FILE)
+
+    arcpy.ResetEnvironments()
     arcpy.env.overwriteOutput = True
 
-    print('Reading base raster properties...')
-    pixel_size = float(arcpy.management.GetRasterProperties(may_tiff, 'CELLSIZEX').getOutput(0))
-    print(f'Detected pixel size: {pixel_size}m')
+    tiff_map = {'may': MAY_TIFF, 'sep': SEP_TIFF}
+    pixel_size = validate_mosaics(tiff_map, logger)
 
-    calculate_metrics_for_fc(in_grid_10m, out_grid_10m, pixel_size, is_circle=False)
-    calculate_metrics_for_fc(in_grid_30m, out_grid_30m, pixel_size, is_circle=False)
-    calculate_metrics_for_fc(in_nri_plots, out_nri_plots, pixel_size, is_circle=True)
+    run_plan = [
+        (IN_GRID_10M, OUT_GRID_10M, 'SRER_Grid_10m_RandomLines.csv', False),
+        (IN_GRID_30M, OUT_GRID_30M, 'SRER_Grid_30m_RandomLines.csv', False),
+        (IN_NRI_PLOTS, OUT_NRI_PLOTS, 'SRER_NRI_Plots_110m_RandomLines.csv', True),
+    ]
 
-    print('\nAll Extracted Metrics & Random Line Processing Complete!')
+    completed_exports = []
+    for in_fc, out_fc, csv_name, is_circle in run_plan:
+        ok = calculate_metrics_for_fc(in_fc, out_fc, pixel_size, tiff_map, logger, is_circle=is_circle)
+        if ok:
+            completed_exports.append((out_fc, csv_name))
 
-    csv_out_folder = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject1\Data'
-    print('\n--- Exporting Tables to CSV ---')
-
-    export_tasks = {
-        out_grid_10m: 'SRER_Grid_10m_RandomLines.csv',
-        out_grid_30m: 'SRER_Grid_30m_RandomLines.csv',
-        out_nri_plots: 'SRER_NRI_Plots_110m_RandomLines.csv'
-    }
-
-    for fc_path, csv_name in export_tasks.items():
-        out_csv_path = os.path.join(csv_out_folder, csv_name)
-        
+    logger.info('--- Exporting Tables to CSV ---')
+    for fc_path, csv_name in completed_exports:
+        out_csv_path = os.path.join(DATA_DIR, csv_name)
         if arcpy.Exists(out_csv_path):
             arcpy.management.Delete(out_csv_path)
-            
-        print(f'  -> Exporting {os.path.basename(fc_path)} to {csv_name}...')
-        
-        arcpy.conversion.ExportTable(
-            in_table=fc_path,
-            out_table=out_csv_path
-        )
 
-    print(f'\nSuccess! All Random Line metrics exported to: {csv_out_folder}')
+        logger.info('Exporting %s -> %s', os.path.basename(fc_path), out_csv_path)
+        arcpy.conversion.ExportTable(in_table=fc_path, out_table=out_csv_path)
+
+    elapsed = time.perf_counter() - start_time
+    logger.info('All Random Line processing and CSV exports completed in %.1f seconds. Log: %s', elapsed, LOG_FILE)
