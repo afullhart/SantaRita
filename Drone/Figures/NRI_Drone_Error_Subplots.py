@@ -51,10 +51,10 @@ for gap in gap_cols:
 # 3. DATA AGGREGATION
 # ====================================================================
 def calc_mre(error_series, exact_series):
-    m_exact = exact_series.mean()
-    if m_exact == 0 or pd.isna(m_exact):
+    valid = error_series.notna() & exact_series.notna() & (exact_series > 0)
+    if not valid.any():
         return np.nan
-    return (error_series.abs().mean() / m_exact) * 100
+    return (error_series[valid].abs() / exact_series[valid]).mean() * 100
 
 results = []
 
@@ -84,9 +84,6 @@ for bin_val, group in df.groupby('BG_Bin', observed=False):
             d[f'True_{gap}_Mean'] = group[f'Exact_{gap}'].mean()
     
     # Aggregate BG
-    for scale in cover_scales:
-        d[f'BG_{scale}_Val'] = group[f'NRI_BGR_{0 if scale == "5cm" else scale}_Pct' if scale == '5cm' else f'NRI_BGR_{scale}_Pct'].mean() if False else group[f'BG_{scale}_Error'].mean() # placeholder logic matched below
-        # Clean standard aggregation:
     for scale in cover_scales:
         csv_scale = '0cm' if scale == '5cm' else scale
         d[f'BG_{scale}_Val'] = group[f'NRI_BGR_{csv_scale}_Pct'].mean()
@@ -274,7 +271,7 @@ for col, (prefix, title, scales, col_color) in enumerate(plot_config_1):
     ax_bias.set_xticks(np.arange(0, 81, 20))
     ax_bias.grid(True, alpha=0.3)
     ax_bias.set_xlabel("True Bare Ground (%)", fontsize=12)
-    if col == 0: ax_bias.set_ylabel("Mean Absolute Bias", fontsize=13)
+    if col == 0: ax_bias.set_ylabel("Mean Bias", fontsize=13)
 
 # ====================================================================
 # PLOTTING - FIGURE 2: UNIQUE 2x5 DRONE VALUES GRID
@@ -438,7 +435,7 @@ for row, (prefix, title, scales, col_color) in enumerate(fig3_config):
         ax_val.set_title("Sampled Value", fontsize=15, pad=12)
         ax_mae.set_title("Mean Absolute Error", fontsize=15, pad=12)
         ax_mre.set_title("Mean Relative Error (%)", fontsize=15, pad=12)
-        ax_bias.set_title("Mean Absolute Bias", fontsize=15, pad=12)
+        ax_bias.set_title("Mean Bias", fontsize=15, pad=12)
 
     if row == 2:
         for ax in [ax_val, ax_mae, ax_mre, ax_bias]:
@@ -511,7 +508,7 @@ for row, (prefix, title, scales, col_color) in enumerate(fig4_config):
         ax_val.set_title("Sampled Value", fontsize=18, pad=12)
         ax_mae.set_title("Mean Absolute Error", fontsize=18, pad=12)
         ax_mre.set_title("Mean Relative Error (%)", fontsize=18, pad=12)
-        ax_bias.set_title("Mean Absolute Bias", fontsize=18, pad=12)
+        ax_bias.set_title("Mean Bias", fontsize=18, pad=12)
 
     if row == 5:
         for ax in [ax_val, ax_mae, ax_mre, ax_bias]:
