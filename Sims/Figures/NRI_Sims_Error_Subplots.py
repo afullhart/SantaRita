@@ -27,7 +27,7 @@ def init_worker(plot_radius, hub_radius, cell_size):
     
     angles = [0, 120, 240]
     spoke_length_m = plot_radius - hub_radius
-    distances = np.arange(0, spoke_length_m + cell_size, cell_size)
+    distances = np.arange(int(round(spoke_length_m / cell_size))) * cell_size
     
     spoke_indices = []
     for a in angles:
@@ -338,14 +338,14 @@ def process_simulation_iteration(task):
     
     for label_str, step in bg_intervals.items():
         if step == 1:
-            all_pixels = np.concatenate([t[:-1] for t in all_nri_transects])
+            all_pixels = np.concatenate(all_nri_transects)
             valid_pixels = all_pixels[all_pixels != -9999] 
             total_nri_pixels = len(valid_pixels)
             sampled_bg = (np.count_nonzero(valid_pixels == target_value) / total_nri_pixels) * 100 if total_nri_pixels > 0 else 0.0
             sampled_herb = (np.count_nonzero(valid_pixels == small_shrub_value) / total_nri_pixels) * 100 if total_nri_pixels > 0 else 0.0
             sampled_woody = (np.count_nonzero(valid_pixels == large_shrub_value) / total_nri_pixels) * 100 if total_nri_pixels > 0 else 0.0
         else:
-            sampled_pixels_arr = np.concatenate([t[:-1:step] for t in all_nri_transects])
+            sampled_pixels_arr = np.concatenate([t[::step] for t in all_nri_transects])
             valid_sampled_arr = sampled_pixels_arr[sampled_pixels_arr != -9999] 
             total_valid_sampled = len(valid_sampled_arr)
             sampled_bg = (np.count_nonzero(valid_sampled_arr == target_value) / total_valid_sampled) * 100 if total_valid_sampled > 0 else 0.0
@@ -358,7 +358,7 @@ def process_simulation_iteration(task):
         
     fetch_intervals = {'0cm': 1, '25cm': 5, '50cm': 10, '100cm': 20, '200cm': 40}
     for label_str, step in fetch_intervals.items():
-        fetch_sampled = np.concatenate([f[:-1:step] for f in all_fetch_vals]) 
+        fetch_sampled = np.concatenate([f[::step] for f in all_fetch_vals]) 
         sampled_mean = np.mean(fetch_sampled[fetch_sampled >= 0]) if fetch_sampled.size > 0 else 0.0
         res[f'Fetch_{label_str}_Error'] = sampled_mean - exact_fetch
     
@@ -426,8 +426,12 @@ if __name__ == '__main__':
     df = pd.DataFrame(results)
     
     def calc_mre(error, exact):
-        m_exact = np.mean(exact)
-        return 0.0 if m_exact == 0 else (np.mean(np.abs(error)) / m_exact) * 100
+        err_arr = np.asarray(error, dtype=float)
+        ex_arr = np.asarray(exact, dtype=float)
+        mask = np.isfinite(err_arr) & np.isfinite(ex_arr) & (ex_arr > 0)
+        if not np.any(mask):
+            return np.nan
+        return float(np.mean(np.abs(err_arr[mask]) / ex_arr[mask]) * 100.0)
 
     def aggregate_metrics(x):
         d = {
@@ -545,7 +549,7 @@ if __name__ == '__main__':
         ax_bias.axhline(0, color='gray', linestyle='--', linewidth=1.5)
         ax_bias.grid(True, alpha=0.3)
         ax_bias.set_xlabel("True Bare Ground (%)", fontsize=12)
-        if col == 0: ax_bias.set_ylabel("Mean Absolute Bias", fontsize=13)
+        if col == 0: ax_bias.set_ylabel("Mean Bias", fontsize=13)
 
     # ====================================================================
     # PLOTTING - FIGURE 2: COVER METRICS (BG, HERB, WOODY) - 3 Rows x 4 Cols
@@ -603,7 +607,7 @@ if __name__ == '__main__':
             ax_val.set_title("Sampled Value", fontsize=15, pad=12)
             ax_mae.set_title("Mean Absolute Error", fontsize=15, pad=12)
             ax_mre.set_title("Mean Relative Error (%)", fontsize=15, pad=12)
-            ax_bias.set_title("Mean Absolute Bias", fontsize=15, pad=12)
+            ax_bias.set_title("Mean Bias", fontsize=15, pad=12)
 
         if row == 2:
             for ax in [ax_val, ax_mae, ax_mre, ax_bias]:
@@ -672,7 +676,7 @@ if __name__ == '__main__':
             ax_val.set_title("Sampled Value", fontsize=18, pad=12)
             ax_mae.set_title("Mean Absolute Error", fontsize=18, pad=12)
             ax_mre.set_title("Mean Relative Error (%)", fontsize=18, pad=12)
-            ax_bias.set_title("Mean Absolute Bias", fontsize=18, pad=12)
+            ax_bias.set_title("Mean Bias", fontsize=18, pad=12)
 
         if row == 5:
             for ax in [ax_val, ax_mae, ax_mre, ax_bias]:
