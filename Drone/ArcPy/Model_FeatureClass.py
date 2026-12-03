@@ -10,22 +10,40 @@ from scipy.ndimage import distance_transform_edt, label
 # ====================================================================
 # USER INPUTS
 # ====================================================================
-# Swap this path depending on whether you are running Sentinel-2 (10m) or Landsat (30m)
-INPUT_GEE_SHAPEFILE = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject\Data\SRER_Grid_LandSat\SRER_Grid_LandSat.shp'
+PROJECT_DIR = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject'
+OUT_GDB = os.path.join(PROJECT_DIR, 'MyProject.gdb')
+DATA_DIR = os.path.join(PROJECT_DIR, 'Data')
+LOG_FILE = os.path.join(PROJECT_DIR, 'Model_FeatureClass_Processing.log')
 
 # Two 5cm classified mosaics
-MAY_TIFF = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject\Data\SRER_Classified_May_2019_UTM12N_Mosaic.tif'
-SEP_TIFF = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject\Data\SRER_Classified_Sep_2019_UTM12N_Mosaic.tif'
+MAY_TIFF = os.path.join(DATA_DIR, 'SRER_Classified_May_2019_UTM12N_Mosaic.tif')
+SEP_TIFF = os.path.join(DATA_DIR, 'SRER_Classified_Sep_2019_UTM12N_Mosaic.tif')
 
-# Update output name per sensor if you want to keep Sentinel-2 and Landsat outputs separate
-OUTPUT_FC = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject\MyProject.gdb\SRER_Grid_FeatureClass'
-LOG_FILE = r'C:\Users\andre\Documents\ArcGIS\Projects\MyProject\SRER_Grid_Processing.log'
+# Configure one or both sensor shapefiles. Missing files are skipped with a warning,
+# and each sensor writes to its own Feature Class and CSV to prevent overwrites.
+SENSOR_JOBS = [
+    {
+        'label': 'Landsat_30m',
+        'input_shp': os.path.join(DATA_DIR, 'SRER_Grid_LandSat', 'SRER_Grid_LandSat.shp'),
+        'output_fc': os.path.join(OUT_GDB, 'SRER_Grid_LS_30m_FC'),
+        'output_csv': os.path.join(DATA_DIR, 'SRER_Grid_LS_30m_Model.csv'),
+        'grid_mode': 'auto',  # 'auto', 'landsat', or 'sentinel2'
+    },
+    {
+        'label': 'Sentinel2_10m',
+        'input_shp': os.path.join(DATA_DIR, 'SRER_Grid_Sent2', 'SRER_Grid_Sent2.shp'),
+        'output_fc': os.path.join(OUT_GDB, 'SRER_Grid_S2_10m_FC'),
+        'output_csv': os.path.join(DATA_DIR, 'SRER_Grid_S2_10m_Model.csv'),
+        'grid_mode': 'auto',
+    },
+]
 
-MONTH_FIELD_NAME = 'month'
+MONTH_FIELD_NAME = 'month'  # Matched case-insensitively (e.g., 'month' or 'Month')
+EXPORT_CSV = True
 
-# 'auto' detects 10m Sentinel-2 vs 30m Landsat and edge offset (0m or 15m) from polygon geometry.
-# You can also force 'sentinel2' or 'landsat' if desired.
-GRID_MODE = 'auto'
+# Set True to remove legacy GEE structural fields so only consistent ArcPy metrics remain
+DROP_LEGACY_GEE_FIELDS = True
+LEGACY_GEE_FIELDS = ('BGR', 'LPI', 'MFT', 'Herb_Woody')
 
 # Keep worker count modest when using arcpy inside workers to avoid RAM/license contention
 MAX_WORKERS = min(6, os.cpu_count() or 1)
@@ -38,8 +56,14 @@ BARE_VALUE = 3
 SHADOW_VALUE = 4
 VALID_CLASSES = (HERB_VALUE, WOODY_VALUE, BARE_VALUE, SHADOW_VALUE)
 
-# 8-connectivity kernel matching Google Earth Engine's "eightConnected: true"
+# 8-connectivity kernel matching RandomLines, RandomPoints, Sampling, and GEE's eightConnected: true
 STRUCTURE_8 = np.ones((3, 3), dtype=np.int8)
+
+METRIC_FIELDS = [
+    'BGR_pct', 'LPI_pct', 'Fetch_m', 'Herb_Woody_Ratio',
+    'Gap_0_24', 'Gap_25_50', 'Gap_51_100', 'Gap_101_200', 'Gap_gt_200',
+    'Herb_pct', 'Woody_pct',
+]
 
 # Per-worker cached arcpy.Raster handles and extents (populated by init_worker)
 _RASTERS = {}
@@ -70,6 +94,21 @@ def extract_gap_lengths_m(mask_2d, cell_size):
     if starts.size == 0:
         return np.empty(0, dtype=np.float64)
     return (ends - starts).astype(np.float64) * cell_size
+
+
+def bin_gap_fractions(gaps_m, total_length_m):
+    """Bin rounded gap lengths into contiguous intervals with zero floating-point dead zones."""
+    if total_length_m <= 0.0 or gaps_m.size == 0:
+        return [0.0, 0.0, 0.0, 0.0, 0.0]
+
+    gaps = np.round(gaps_m, 4)
+    return [
+        float(np.sum(gaps[gaps < 0.25]) / total_length_m * 100.0),
+        float(np.sum(gaps[(gaps >= 0.25) & (gaps <= 0.50)]) / total_length_m * 100.0),
+        float(np.sum(gaps[(gaps > 0.50) & (gaps <= 1.00)]) / total_length_m * 100.0),
+        float(np.sum(gaps[(gaps > 1.00) & (gaps <= 2.00)]) / total_length_m * 100.0),
+        float(np.sum(gaps[gaps > 2.00]) / total_length_m * 100.0),
+    ]
 
 
 def process_grid_cell(data_packet):
@@ -118,7 +157,7 @@ def process_grid_cell(data_packet):
         if valid_pixels == 0:
             return oid, None, 'No valid classified pixels inside cell extent'
 
-        # Convert shadow (4) to herbaceous (1) strictly in memory for calculations
+        # Convert shadow (4) to herbaceous (1) strictly in memory for all calculations
         data[data == SHADOW_VALUE] = HERB_VALUE
 
         is_bare = (data == BARE_VALUE) & valid_mask
@@ -147,45 +186,27 @@ def process_grid_cell(data_packet):
         else:
             lpi_percent = 0.0
 
-        # --- 3. Mean Fetch (Obstacles = 0, NoData excluded as false obstacles) ---
-        if not np.any(is_obstacle):
-            # 100% bare cell: no vegetation obstacle exists inside this grid cell
-            mean_fetch_exact = None
-        else:
-            # EDT computes distance from True (non-obstacle) to nearest False (herb/woody obstacle)
-            dist_array = distance_transform_edt(~is_obstacle) * c_size
-            mean_fetch_exact = float(np.mean(dist_array[valid_mask]))
+        # --- 3. Mean Fetch (1-pixel padded exterior barrier; NoData excluded as false obstacles) ---
+        # Matches RandomLines_FeatureClass.py, RandomPoints_FeatureClass.py, and Sampling_FeatureClass.py
+        padded_edt = np.pad(~is_obstacle, pad_width=1, mode='constant', constant_values=False)
+        dist_array = distance_transform_edt(padded_edt)[1:-1, 1:-1] * c_size
+        mean_fetch_exact = float(np.mean(dist_array[valid_mask]))
 
         # --- 4. Herb-to-Woody Ratio ---
         herb_woody_ratio = float(herb_pixels / woody_pixels) if woody_pixels > 0 else None
 
         # --- 5. Canopy Gap Fractions (contiguous bins + exact valid transect length) ---
-        # Every valid pixel is traversed once horizontally and once vertically
         total_transect_length_m = 2.0 * valid_pixels * c_size
-
         h_gaps = extract_gap_lengths_m(is_bare, c_size)
         v_gaps = extract_gap_lengths_m(is_bare.T, c_size)
-        all_gaps = np.round(np.concatenate((h_gaps, v_gaps)), 4)
-
-        if all_gaps.size > 0:
-            f_0_24 = float(np.sum(all_gaps[all_gaps < 0.25]) / total_transect_length_m * 100.0)
-            f_25_50 = float(np.sum(all_gaps[(all_gaps >= 0.25) & (all_gaps <= 0.50)]) / total_transect_length_m * 100.0)
-            f_51_100 = float(np.sum(all_gaps[(all_gaps > 0.50) & (all_gaps <= 1.00)]) / total_transect_length_m * 100.0)
-            f_101_200 = float(np.sum(all_gaps[(all_gaps > 1.00) & (all_gaps <= 2.00)]) / total_transect_length_m * 100.0)
-            f_gt_200 = float(np.sum(all_gaps[all_gaps > 2.00]) / total_transect_length_m * 100.0)
-        else:
-            f_0_24 = f_25_50 = f_51_100 = f_101_200 = f_gt_200 = 0.0
+        gap_fracs = bin_gap_fractions(np.concatenate((h_gaps, v_gaps)), total_transect_length_m)
 
         metrics = [
             bgr_percent,
             lpi_percent,
             mean_fetch_exact,
             herb_woody_ratio,
-            f_0_24,
-            f_25_50,
-            f_51_100,
-            f_101_200,
-            f_gt_200,
+            *gap_fracs,
             herb_percent,
             woody_percent,
         ]
@@ -199,7 +220,7 @@ def process_grid_cell(data_packet):
 # MAIN HELPERS
 # ====================================================================
 def setup_logging(log_path):
-    logger = logging.getLogger('srer_grid')
+    logger = logging.getLogger('srer_model_grid')
     logger.setLevel(logging.INFO)
     logger.handlers.clear()
 
@@ -224,9 +245,9 @@ def parse_season_key(month_val):
     except (ValueError, TypeError):
         month_norm = str(month_val).strip().lower()
 
-    if month_norm in {'5', '05', 'may'}:
+    if month_norm in {'5', '05', 'may', 'may_2019'}:
         return 'may'
-    if month_norm in {'9', '09', 'sep', 'sept', 'september'}:
+    if month_norm in {'9', '09', 'sep', 'sept', 'september', 'sep_2019', 'sept_2019'}:
         return 'sep'
     return None
 
@@ -234,6 +255,15 @@ def parse_season_key(month_val):
 def snap_coord(val, step, offset):
     """Snap a single UTM coordinate to the nearest grid edge: k * step + offset."""
     return round((val - offset) / step) * step + offset
+
+
+def resolve_field_name(fc_path, target_name):
+    """Resolve an attribute field name case-insensitively."""
+    target_lower = target_name.lower()
+    for fld in arcpy.ListFields(fc_path):
+        if fld.name.lower() == target_lower:
+            return fld.name
+    return None
 
 
 def detect_grid_spec(fc_path, logger, grid_mode='auto', sample_limit=500):
@@ -276,10 +306,10 @@ def detect_grid_spec(fc_path, logger, grid_mode='auto', sample_limit=500):
             raise ValueError(
                 f'Could not auto-detect 10m Sentinel-2 or 30m Landsat grid '
                 f'(median polygon size: {med_w:.2f}m x {med_h:.2f}m). '
-                f'Check input shapefile or set GRID_MODE explicitly.'
+                f'Check input shapefile or set grid_mode explicitly.'
             )
     else:
-        raise ValueError(f'Invalid GRID_MODE "{grid_mode}". Use "auto", "sentinel2", or "landsat".')
+        raise ValueError(f'Invalid grid_mode "{grid_mode}". Use "auto", "sentinel2", or "landsat".')
 
     xs_arr = np.asarray(xs, dtype=np.float64)
     ys_arr = np.asarray(ys, dtype=np.float64)
@@ -379,50 +409,83 @@ def validate_mosaics(tiff_map, logger):
     return ref_cell_size
 
 
-# ====================================================================
-# MAIN EXECUTION BLOCK
-# ====================================================================
-if __name__ == '__main__':
-    start_time = time.perf_counter()
-    logger = setup_logging(LOG_FILE)
+def run_sensor_job(job, cell_size, tiff_map, logger):
+    """Project one sensor grid shapefile, compute metrics in parallel, update FC, and optionally export CSV."""
+    job_start = time.perf_counter()
+    label_name = job['label']
+    input_shp = job['input_shp']
+    output_fc = job['output_fc']
+    output_csv = job.get('output_csv')
+    grid_mode = job.get('grid_mode', 'auto')
 
-    arcpy.ResetEnvironments()
-    arcpy.env.overwriteOutput = True
+    logger.info('=' * 64)
+    logger.info('Starting job: %s', label_name)
 
-    tiff_map = {'may': MAY_TIFF, 'sep': SEP_TIFF}
+    if not arcpy.Exists(input_shp):
+        logger.warning('Input shapefile not found for %s: %s. Skipping.', label_name, input_shp)
+        return False
 
-    # --- 1. Validate both GeoTIFFs before touching the geodatabase ---
-    cell_size = validate_mosaics(tiff_map, logger)
-
-    # --- 2. Project directly to the output Feature Class ---
-    logger.info('Projecting %s to WGS 84 UTM Zone 12N -> %s', INPUT_GEE_SHAPEFILE, OUTPUT_FC)
+    # --- 1. Project directly to the sensor-specific output Feature Class ---
+    logger.info('Projecting %s -> %s (EPSG:32612)', input_shp, output_fc)
     spatial_ref_wgs84 = arcpy.SpatialReference(32612)
     arcpy.management.Project(
-        in_dataset=INPUT_GEE_SHAPEFILE,
-        out_dataset=OUTPUT_FC,
+        in_dataset=input_shp,
+        out_dataset=output_fc,
         out_coor_system=spatial_ref_wgs84,
     )
 
+    # --- 2. Resolve month field name case-insensitively ---
+    month_field = resolve_field_name(output_fc, MONTH_FIELD_NAME)
+    if month_field is None:
+        raise ValueError(f'Field "{MONTH_FIELD_NAME}" not found in {output_fc}')
+
     # --- 3. Auto-detect Sentinel-2 (10m) vs Landsat (30m) grid and phase offset ---
     sensor_name, grid_size, x_offset, y_offset = detect_grid_spec(
-        OUTPUT_FC, logger, grid_mode=GRID_MODE
+        output_fc, logger, grid_mode=grid_mode
     )
 
-    new_fields = [
-        'BGR_pct', 'LPI_pct', 'Fetch_m', 'Herb_Woody_Ratio',
-        'Gap_0_24', 'Gap_25_50', 'Gap_51_100', 'Gap_101_200', 'Gap_gt_200',
-        'Herb_pct', 'Woody_pct',
-    ]
-    arcpy.management.AddFields(OUTPUT_FC, [[field, 'DOUBLE'] for field in new_fields])
+    # --- 4. Optionally drop legacy GEE ground-cover columns to avoid confusion ---
+    if DROP_LEGACY_GEE_FIELDS:
+        existing_fields = {f.name.lower(): f.name for f in arcpy.ListFields(output_fc)}
+        to_delete = [
+            existing_fields[name.lower()]
+            for name in LEGACY_GEE_FIELDS
+            if name.lower() in existing_fields
+        ]
+        if to_delete:
+            logger.info('Dropping legacy GEE structural fields: %s', to_delete)
+            arcpy.management.DeleteField(output_fc, to_delete)
 
-    # --- 4. Gather grid extents and seasonal routing ---
-    logger.info('Reading grid boundaries and seasonal routing...')
+    # --- 5. Add only missing ArcPy metric fields (avoids duplicate-field warnings) ---
+    existing_by_lower = {f.name.lower(): f for f in arcpy.ListFields(output_fc)}
+    fields_to_add = []
+    resolved_metric_fields = []
+
+    for field_name in METRIC_FIELDS:
+        match = existing_by_lower.get(field_name.lower())
+        if match is None:
+            fields_to_add.append([field_name, 'DOUBLE'])
+            resolved_metric_fields.append(field_name)
+        else:
+            if match.type not in ('Double', 'Single'):
+                logger.warning(
+                    'Existing field "%s" has type "%s" (expected Double). Values may be truncated.',
+                    match.name,
+                    match.type,
+                )
+            resolved_metric_fields.append(match.name)
+
+    if fields_to_add:
+        arcpy.management.AddFields(output_fc, fields_to_add)
+
+    # --- 6. Gather snapped grid extents and seasonal routing ---
+    logger.info('Reading grid boundaries and seasonal routing using field "%s"...', month_field)
     tasks = []
     skipped_month_oids = []
     skipped_geom_oids = []
     max_snap_shift = 0.0
 
-    with arcpy.da.SearchCursor(OUTPUT_FC, ['OID@', 'SHAPE@', MONTH_FIELD_NAME]) as cursor:
+    with arcpy.da.SearchCursor(output_fc, ['OID@', 'SHAPE@', month_field]) as cursor:
         for oid, geom, month_val in cursor:
             season_key = parse_season_key(month_val)
             if season_key is None:
@@ -458,7 +521,7 @@ if __name__ == '__main__':
         logger.warning(
             'Skipped %d features due to unrecognized "%s" values. Samples: %s',
             len(skipped_month_oids),
-            MONTH_FIELD_NAME,
+            month_field,
             skipped_month_oids[:10],
         )
     if skipped_geom_oids:
@@ -470,7 +533,7 @@ if __name__ == '__main__':
 
     total_cells = len(tasks)
     logger.info(
-        'Queued %d %s (%.0fm) cells across %d workers | max snap shift across grid: %.3fm',
+        'Queued %d %s (%.0fm) cells across %d workers | max snap shift: %.3fm',
         total_cells,
         sensor_name,
         grid_size,
@@ -479,10 +542,10 @@ if __name__ == '__main__':
     )
 
     if total_cells == 0:
-        logger.error('No valid cells queued. Check "%s" field values and input shapefile.', MONTH_FIELD_NAME)
-        raise SystemExit(1)
+        logger.error('No valid cells queued for %s. Check "%s" field values.', label_name, month_field)
+        return False
 
-    # --- 5. Multiprocessing with persistent arcpy.Raster handles ---
+    # --- 7. Multiprocessing with persistent arcpy.Raster handles ---
     results_dict = {}
     failed_cells = []
     chunksize = max(1, min(100, total_cells // (MAX_WORKERS * 8)))
@@ -502,7 +565,8 @@ if __name__ == '__main__':
 
             if count % 1000 == 0 or count == total_cells:
                 logger.info(
-                    'Progress: %d / %d cells processed (%d succeeded, %d failed)',
+                    '  Progress (%s): %d / %d cells (%d succeeded, %d failed)',
+                    label_name,
                     count,
                     total_cells,
                     len(results_dict),
@@ -510,18 +574,18 @@ if __name__ == '__main__':
                 )
 
     if failed_cells:
-        logger.warning('Total failed cells: %d (details written to log file)', len(failed_cells))
+        logger.warning('Total failed cells for %s: %d', label_name, len(failed_cells))
         for oid, err in failed_cells[:15]:
             logger.warning('  OID %s failed -> %s', oid, err)
         if len(failed_cells) > 15:
             logger.warning('  ...and %d more failures.', len(failed_cells) - 15)
 
-    # --- 6. Write metrics back to the Feature Class ---
-    logger.info('Writing %d completed records back to %s...', len(results_dict), OUTPUT_FC)
-    update_fields = ['OID@'] + new_fields
+    # --- 8. Write metrics back to the Feature Class ---
+    logger.info('Writing %d completed records back to %s...', len(results_dict), output_fc)
+    update_fields = ['OID@'] + resolved_metric_fields
     updated_count = 0
 
-    with arcpy.da.UpdateCursor(OUTPUT_FC, update_fields) as cursor:
+    with arcpy.da.UpdateCursor(output_fc, update_fields) as cursor:
         for row in cursor:
             oid = row[0]
             metrics = results_dict.get(oid)
@@ -530,13 +594,51 @@ if __name__ == '__main__':
                 cursor.updateRow(row)
                 updated_count += 1
 
-    elapsed = time.perf_counter() - start_time
+    # --- 9. Optional CSV export ---
+    if EXPORT_CSV and output_csv:
+        if arcpy.Exists(output_csv):
+            arcpy.management.Delete(output_csv)
+        logger.info('Exporting attribute table to %s', output_csv)
+        arcpy.conversion.ExportTable(in_table=output_fc, out_table=output_csv)
+
+    job_elapsed = time.perf_counter() - job_start
     logger.info(
-        'Done in %.1f seconds (%s %.0fm). Updated %d / %d queued cells. Full log: %s',
-        elapsed,
+        'Finished %s (%s %.0fm) in %.1f seconds. Updated %d / %d queued cells.',
+        label_name,
         sensor_name,
         grid_size,
+        job_elapsed,
         updated_count,
         total_cells,
+    )
+    return True
+
+
+# ====================================================================
+# MAIN EXECUTION BLOCK
+# ====================================================================
+if __name__ == '__main__':
+    start_time = time.perf_counter()
+    logger = setup_logging(LOG_FILE)
+
+    arcpy.ResetEnvironments()
+    arcpy.env.overwriteOutput = True
+
+    tiff_map = {'may': MAY_TIFF, 'sep': SEP_TIFF}
+
+    # Validate both GeoTIFFs once up front
+    cell_size = validate_mosaics(tiff_map, logger)
+
+    completed = 0
+    for job in SENSOR_JOBS:
+        if run_sensor_job(job, cell_size, tiff_map, logger):
+            completed += 1
+
+    total_elapsed = time.perf_counter() - start_time
+    logger.info(
+        'All jobs finished (%d / %d completed) in %.1f seconds. Full log: %s',
+        completed,
+        len(SENSOR_JOBS),
+        total_elapsed,
         LOG_FILE,
     )
