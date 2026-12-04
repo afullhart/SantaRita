@@ -150,7 +150,7 @@ def generate_plots(mae_df: pd.DataFrame, output_dir: str, show: bool = True) -> 
             ax_val.set_ylabel("Sampled Value", fontsize=13)
             ax_mae.set_ylabel("Mean Absolute Error", fontsize=13)
             ax_mre.set_ylabel("Mean Relative Error (%)", fontsize=13)
-            ax_bias.set_ylabel("Mean Absolute Bias", fontsize=13)
+            ax_bias.set_ylabel("Mean Bias", fontsize=13)
 
     # ====================================================================
     # FIGURE 2: COVER METRICS (BG, HERB, WOODY) - 3 Rows x 4 Cols
@@ -185,7 +185,7 @@ def generate_plots(mae_df: pd.DataFrame, output_dir: str, show: bool = True) -> 
             ax_val.set_title("Sampled Value", fontsize=15, pad=12)
             ax_mae.set_title("Mean Absolute Error", fontsize=15, pad=12)
             ax_mre.set_title("Mean Relative Error (%)", fontsize=15, pad=12)
-            ax_bias.set_title("Mean Absolute Bias", fontsize=15, pad=12)
+            ax_bias.set_title("Mean Bias", fontsize=15, pad=12)
 
         if row == len(fig2_config) - 1:
             for ax in (ax_val, ax_mae, ax_mre, ax_bias):
@@ -225,10 +225,18 @@ def generate_plots(mae_df: pd.DataFrame, output_dir: str, show: bool = True) -> 
         )
         ax_val.set_ylabel(title, fontsize=16, weight="bold")
 
+        if row == 0:
+            ax_val.set_title("Sampled Value", fontsize=18, pad=12)
+            ax_mae.set_title("Mean Absolute Error", fontsize=18, pad=12)
+            ax_mre.set_title("Mean Relative Error (%)", fontsize=18, pad=12)
+            ax_bias.set_title("Mean Bias", fontsize=18, pad=12)
+
         last_var_base = f"{prefix}_{CSV_SCALE_MAP[scales[-1]]}"
-        start_val = mae_df[f"{last_var_base}_Val"].iloc[0]
-        end_val = mae_df[f"{last_var_base}_Val"].iloc[-1]
-        leg_loc = "upper left" if end_val >= start_val else "upper right"
+        valid_vals = mae_df[f"{last_var_base}_Val"].dropna()
+        if len(valid_vals) >= 2:
+            leg_loc = "upper left" if valid_vals.iloc[-1] >= valid_vals.iloc[0] else "upper right"
+        else:
+            leg_loc = "upper left"
         ax_val.legend(loc=leg_loc, fontsize=12)
 
         if row == len(fig3_config) - 1:
