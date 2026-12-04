@@ -12,9 +12,9 @@ if not os.path.exists(out_folder):
     os.makedirs(out_folder)
 
 csv_files = {
-  '10m_Grid': 'SRER_Grid_10m_Random.csv',
-  '30m_Grid': 'SRER_Grid_30m_Random.csv',
-  '110m_NRI': 'SRER_NRI_Plots_110m_Random.csv'
+    '10m_Grid': 'SRER_Grid_10m_Random.csv',
+    '30m_Grid': 'SRER_Grid_30m_Random.csv',
+    '110m_NRI': 'SRER_NRI_Plots_110m_Random.csv'
 }
 
 fit_results = {'10m_Grid': {}, '30m_Grid': {}, '110m_NRI': {}}
@@ -32,7 +32,14 @@ gap_keys = list(gap_cats.keys())
 gap_coords = [(2, 1), (3, 0), (3, 1), (4, 0), (4, 1)]
 
 
-# --- POWER LAW FUNCTION & EQUATION FORMATTER ---
+# --- METRIC, POWER LAW, & EQUATION HELPERS ---
+def calc_mre(sampled_series, exact_series):
+    """Per-plot Mean Relative Error (%) strictly filtered to exact > 0."""
+    valid = sampled_series.notna() & exact_series.notna() & (exact_series > 0)
+    if not valid.any():
+        return np.nan
+    return float((np.abs(sampled_series[valid] - exact_series[valid]) / exact_series[valid]).mean() * 100.0)
+
 def power_law(x, a, b, c):
     return a * np.power(x, -b) + c
 
@@ -358,7 +365,7 @@ def plot_comparison_convergence(ax, x_pts, y_pts, label_pts, x_lines, y_lines, l
     return all_lines
 
 
-# --- HELPER TO BUILD MASTER LEGEND ---
+# --- HELPERS TO BUILD LEGENDS ---
 def build_master_legend(legend_ax, all_lines, all_labels, num_cols=1):
     handles_dict = {}
     for l, lbl in zip(all_lines, all_labels):
@@ -368,125 +375,122 @@ def build_master_legend(legend_ax, all_lines, all_labels, num_cols=1):
     legend_ax.axis('off')
     legend_ax.legend(handles_dict.values(), handles_dict.keys(), loc='center right', ncol=num_cols, fontsize=16, frameon=True, borderpad=1.5, title="Metric Legend", title_fontsize=18)
 
+def build_bottom_legend(fig, all_lines, all_labels, num_cols=3, y_anchor=0.015):
+    handles_dict = {}
+    for l, lbl in zip(all_lines, all_labels):
+        if lbl not in handles_dict:
+            handles_dict[lbl] = l
+
+    fig.legend(
+        handles_dict.values(),
+        handles_dict.keys(),
+        loc='lower center',
+        ncol=num_cols,
+        fontsize=14,
+        frameon=True,
+        borderpad=1.0,
+        bbox_to_anchor=(0.5, y_anchor),
+    )
+
 
 # =========================================================================================
-# --- GENERATE INITIAL 3 FIGURES (RANDOM POINTS) ---
+# --- GENERATE INITIAL 3 FIGURES (RANDOM POINTS: 2x2 GRID) ---
 # =========================================================================================
 for scale_name, csv_filename in csv_files.items():
-  csv_path = os.path.join(data_folder, csv_filename)
-  
-  if not os.path.exists(csv_path):
-    print(f"Skipping {scale_name}: Could not find {csv_path}")
-    continue
+    csv_path = os.path.join(data_folder, csv_filename)
     
-  print(f"\n--- Generating Plots for {scale_name} ---")
-  df = pd.read_csv(csv_path)
+    if not os.path.exists(csv_path):
+        print(f"Skipping {scale_name}: Could not find {csv_path}")
+        continue
+        
+    print(f"\n--- Generating Random Point Plots for {scale_name} ---")
+    df = pd.read_csv(csv_path)
 
-  pt_cols = [c for c in df.columns if c.startswith('BGR_pt_')]
-  if not pt_cols:
-    continue
-  points = sorted([int(c.split('_')[-1]) for c in pt_cols])
+    pt_cols = [c for c in df.columns if c.startswith('BGR_pt_')]
+    if not pt_cols:
+        continue
+    points = sorted([int(c.split('_')[-1]) for c in pt_cols])
 
-  ln_cols = [c for c in df.columns if c.startswith('Gap_0_24_L_')]
-  lines = sorted([int(c.split('_')[-1]) for c in ln_cols])
+    bgr_mae, bgr_rel = [], []
+    herb_mae, herb_rel = [], []
+    woody_mae, woody_rel = [], []
+    fetch_mae, fetch_rel = [], []
 
-  bgr_mae, bgr_rel = [], []
-  herb_mae, herb_rel = [], []
-  woody_mae, woody_rel = [], []
-  fetch_mae, fetch_rel = [], []
+    for pt in points:
+        b_col = f'BGR_pt_{pt}'
+        bgr_mae.append(np.abs(df[b_col] - df['BGR_Exact']).mean())
+        bgr_rel.append(calc_mre(df[b_col], df['BGR_Exact']))
+        
+        h_col = f'Herb_Pct_pt_{pt}'
+        if h_col in df.columns and 'Herb_Pct_Exact' in df.columns:
+            herb_mae.append(np.abs(df[h_col] - df['Herb_Pct_Exact']).mean())
+            herb_rel.append(calc_mre(df[h_col], df['Herb_Pct_Exact']))
+        else:
+            herb_mae.append(np.nan)
+            herb_rel.append(np.nan)
 
-  for pt in points:
-    b_col = f'BGR_pt_{pt}'
-    bgr_mae.append(np.abs(df[b_col] - df['BGR_Exact']).mean())
-    bgr_rel.append((np.abs(df[b_col] - df['BGR_Exact']) / (df['BGR_Exact'] + 1e-6) * 100).mean())
+        w_col = f'Woody_Pct_pt_{pt}'
+        if w_col in df.columns and 'Woody_Pct_Exact' in df.columns:
+            woody_mae.append(np.abs(df[w_col] - df['Woody_Pct_Exact']).mean())
+            woody_rel.append(calc_mre(df[w_col], df['Woody_Pct_Exact']))
+        else:
+            woody_mae.append(np.nan)
+            woody_rel.append(np.nan)
+
+        f_col = f'Fetch_pt_{pt}'
+        fetch_mae.append(np.abs(df[f_col] - df['Fetch_Exact']).mean())
+        fetch_rel.append(calc_mre(df[f_col], df['Fetch_Exact']))
+
+    data_cache[scale_name] = {
+        'points': points,
+        'bgr_mae': bgr_mae, 'bgr_rel': bgr_rel,
+        'herb_mae': herb_mae, 'herb_rel': herb_rel,
+        'woody_mae': woody_mae, 'woody_rel': woody_rel,
+        'fetch_mae': fetch_mae, 'fetch_rel': fetch_rel,
+    }
+
+    fig, axes = plt.subplots(nrows=2, ncols=2, figsize=(16, 11))
+    master_lines, master_labels = [], []
+
+    res_bgr, l, lbl = plot_error_convergence(axes[0, 0], points, bgr_mae, bgr_rel, 'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    fit_results[scale_name]['Bare Ground Percentage'] = res_bgr['eq_text']
+    fit_params[scale_name]['Bare Ground Percentage'] = res_bgr['params']
+    master_lines.extend(l); master_labels.extend(lbl)
+
+    res_herb, l, lbl = plot_error_convergence(axes[0, 1], points, herb_mae, herb_rel, 'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    fit_results[scale_name]['Herb Cover Percentage'] = res_herb['eq_text']
+    fit_params[scale_name]['Herb Cover Percentage'] = res_herb['params']
+    master_lines.extend(l); master_labels.extend(lbl)
     
-    h_col = f'Herb_Pct_pt_{pt}'
-    if h_col in df.columns and 'Herb_Pct_Exact' in df.columns:
-      herb_mae.append(np.abs(df[h_col] - df['Herb_Pct_Exact']).mean())
-      herb_rel.append((np.abs(df[h_col] - df['Herb_Pct_Exact']) / (df['Herb_Pct_Exact'] + 1e-6) * 100).mean())
-    else:
-      herb_mae.append(np.nan), herb_rel.append(np.nan)
+    res_woody, l, lbl = plot_error_convergence(axes[1, 0], points, woody_mae, woody_rel, 'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    fit_results[scale_name]['Woody Cover Percentage'] = res_woody['eq_text']
+    fit_params[scale_name]['Woody Cover Percentage'] = res_woody['params']
+    master_lines.extend(l); master_labels.extend(lbl)
 
-    w_col = f'Woody_Pct_pt_{pt}'
-    if w_col in df.columns and 'Woody_Pct_Exact' in df.columns:
-      woody_mae.append(np.abs(df[w_col] - df['Woody_Pct_Exact']).mean())
-      woody_rel.append((np.abs(df[w_col] - df['Woody_Pct_Exact']) / (df['Woody_Pct_Exact'] + 1e-6) * 100).mean())
-    else:
-      woody_mae.append(np.nan), woody_rel.append(np.nan)
+    res_fetch, l, lbl = plot_error_convergence(axes[1, 1], points, fetch_mae, fetch_rel, 'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)')
+    fit_results[scale_name]['Mean Fetch'] = res_fetch['eq_text']
+    fit_params[scale_name]['Mean Fetch'] = res_fetch['params']
+    master_lines.extend(l); master_labels.extend(lbl)
 
-    f_col = f'Fetch_pt_{pt}'
-    fetch_mae.append(np.abs(df[f_col] - df['Fetch_Exact']).mean())
-    fetch_rel.append((np.abs(df[f_col] - df['Fetch_Exact']) / (df['Fetch_Exact'] + 1e-6) * 100).mean())
-  
-  gap_data = {}
-  for cat, title in gap_cats.items():
-    g_mae, g_rel = [], []
-    exact_col = f'{cat}_Exact'
-    for ln in lines:
-      l_col = f'{cat}_L_{ln}'
-      g_mae.append(np.abs(df[l_col] - df[exact_col]).mean())
-      g_rel.append((np.abs(df[l_col] - df[exact_col]) / (df[exact_col] + 1e-6) * 100).mean())
-    gap_data[cat] = {'title': title, 'mae': g_mae, 'rel': g_rel}
+    build_bottom_legend(fig, master_lines, master_labels, num_cols=3, y_anchor=0.015)
 
-  data_cache[scale_name] = {
-      'points': points, 'lines': lines,
-      'bgr_mae': bgr_mae, 'bgr_rel': bgr_rel,
-      'herb_mae': herb_mae, 'herb_rel': herb_rel,
-      'woody_mae': woody_mae, 'woody_rel': woody_rel,
-      'fetch_mae': fetch_mae, 'fetch_rel': fetch_rel,
-      'gap_data': gap_data
-  }
+    fig.suptitle(f'Convergence of Random Point Metrics to Exact Values ({scale_name.replace("_", " ")})', fontsize=22, fontweight='bold', y=0.97)
+    fig.tight_layout(rect=[0, 0.08, 1, 0.94], pad=2.5)  
 
-  fig, axes = plt.subplots(nrows=5, ncols=2, figsize=(18, 18))
-  master_lines, master_labels = [], []
-
-  res_bgr, l, lbl = plot_error_convergence(axes[0, 0], points, bgr_mae, bgr_rel, 'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
-  fit_results[scale_name]['Bare Ground Percentage'] = res_bgr['eq_text']
-  fit_params[scale_name]['Bare Ground Percentage'] = res_bgr['params']
-  master_lines.extend(l); master_labels.extend(lbl)
-
-  res_herb, l, lbl = plot_error_convergence(axes[1, 0], points, herb_mae, herb_rel, 'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
-  fit_results[scale_name]['Herb Cover Percentage'] = res_herb['eq_text']
-  fit_params[scale_name]['Herb Cover Percentage'] = res_herb['params']
-  master_lines.extend(l); master_labels.extend(lbl)
-  
-  res_woody, l, lbl = plot_error_convergence(axes[1, 1], points, woody_mae, woody_rel, 'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
-  fit_results[scale_name]['Woody Cover Percentage'] = res_woody['eq_text']
-  fit_params[scale_name]['Woody Cover Percentage'] = res_woody['params']
-  master_lines.extend(l); master_labels.extend(lbl)
-
-  res_fetch, l, lbl = plot_error_convergence(axes[2, 0], points, fetch_mae, fetch_rel, 'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)')
-  fit_results[scale_name]['Mean Fetch'] = res_fetch['eq_text']
-  fit_params[scale_name]['Mean Fetch'] = res_fetch['params']
-  master_lines.extend(l); master_labels.extend(lbl)
-  
-  for i, cat in enumerate(gap_keys):
-      r, c = gap_coords[i]
-      cat_title = gap_data[cat]['title']
-      res_gap, l, lbl = plot_error_convergence(axes[r, c], lines, gap_data[cat]['mae'], gap_data[cat]['rel'], cat_title, 'Virtual Transect Length in Meters (Log Scale)', 'Absolute Error (pp)')
-      fit_results[scale_name][cat_title] = res_gap['eq_text']
-      fit_params[scale_name][cat_title] = res_gap['params']
-      master_lines.extend(l); master_labels.extend(lbl)
-
-  build_master_legend(axes[0, 1], master_lines, master_labels)
-
-  fig.suptitle(f'Convergence of Sampled Metrics to Exact Values ({scale_name.replace("_", " ")})', fontsize=28, fontweight='bold', y=0.99)
-  fig.tight_layout(pad=3.0)  
-
-  output_img_path = os.path.join(out_folder, f'{scale_name}_Convergence.svg')
-  plt.savefig(output_img_path, format='svg', dpi=300)
-  plt.close() 
-  print(f"Saved figure to: {output_img_path}")
+    output_img_path = os.path.join(out_folder, f'{scale_name}_Convergence.svg')
+    plt.savefig(output_img_path, format='svg', dpi=300)
+    plt.close() 
+    print(f"Saved figure to: {output_img_path}")
 
 
 # =========================================================================================
-# --- GENERATE 4TH SUMMARY FIGURE (POINTS) ---
+# --- GENERATE 4TH SUMMARY FIGURE (POINTS: 2x2 GRID) ---
 # =========================================================================================
 if '110m_NRI' in data_cache:
-    print(f"\n--- Generating Cross-Scale Summary Plot (110m NRI Base) ---")
+    print(f"\n--- Generating Cross-Scale Summary Plot (Random Points, 110m NRI Base) ---")
     c_data = data_cache['110m_NRI']
     
-    fig, axes = plt.subplots(nrows=5, ncols=2, figsize=(18, 18))
+    fig, axes = plt.subplots(nrows=2, ncols=2, figsize=(16, 11))
     master_lines, master_labels = [], []
 
     def get_extra_curves(metric_title):
@@ -502,33 +506,25 @@ if '110m_NRI' in data_cache:
                    combined_fits=fit_results, plot_secondary=False, extra_curves=get_extra_curves('Bare Ground Percentage'), mae_label=summary_mae_label, zoom_to_fit=True)
     master_lines.extend(l); master_labels.extend(lbl)
     
-    _, l, lbl = plot_error_convergence(axes[1, 0], c_data['points'], c_data['herb_mae'], None,  
+    _, l, lbl = plot_error_convergence(axes[0, 1], c_data['points'], c_data['herb_mae'], None,  
                    'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', 
                    combined_fits=fit_results, plot_secondary=False, extra_curves=get_extra_curves('Herb Cover Percentage'), mae_label=summary_mae_label, zoom_to_fit=True)
     master_lines.extend(l); master_labels.extend(lbl)
 
-    _, l, lbl = plot_error_convergence(axes[1, 1], c_data['points'], c_data['woody_mae'], None, 
+    _, l, lbl = plot_error_convergence(axes[1, 0], c_data['points'], c_data['woody_mae'], None, 
                    'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', 
                    combined_fits=fit_results, plot_secondary=False, extra_curves=get_extra_curves('Woody Cover Percentage'), mae_label=summary_mae_label, zoom_to_fit=True)
     master_lines.extend(l); master_labels.extend(lbl)
     
-    _, l, lbl = plot_error_convergence(axes[2, 0], c_data['points'], c_data['fetch_mae'], None, 
+    _, l, lbl = plot_error_convergence(axes[1, 1], c_data['points'], c_data['fetch_mae'], None, 
                    'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)', 
                    combined_fits=fit_results, plot_secondary=False, extra_curves=get_extra_curves('Mean Fetch'), mae_label=summary_mae_label, zoom_to_fit=True)
     master_lines.extend(l); master_labels.extend(lbl)
 
-    for i, cat in enumerate(gap_keys):
-        r, c = gap_coords[i]
-        cat_title = c_data['gap_data'][cat]['title']
-        _, l, lbl = plot_error_convergence(axes[r, c], c_data['lines'], c_data['gap_data'][cat]['mae'], None, 
-                     cat_title, 'Virtual Transect Length in Meters (Log Scale)', 'Absolute Error (pp)', 
-                     combined_fits=fit_results, plot_secondary=False, extra_curves=get_extra_curves(cat_title), mae_label=summary_mae_label, zoom_to_fit=True)
-        master_lines.extend(l); master_labels.extend(lbl)
+    build_bottom_legend(fig, master_lines, master_labels, num_cols=2, y_anchor=0.01)
 
-    build_master_legend(axes[0, 1], master_lines, master_labels)
-
-    fig.suptitle('Random Point Convergence Summary Across Spatial Scales (Mapped to 110m NRI Base)', fontsize=26, fontweight='bold', y=0.98)
-    fig.tight_layout(rect=[0, 0.03, 1, 0.95], pad=2.5)  
+    fig.suptitle('Random Point Convergence Summary Across Spatial Scales (Mapped to 110m NRI Base)', fontsize=20, fontweight='bold', y=0.97)
+    fig.tight_layout(rect=[0, 0.10, 1, 0.94], pad=2.5)  
 
     summary_img_path = os.path.join(out_folder, '110m_NRI_CrossScale_Summary.svg')
     plt.savefig(summary_img_path, format='svg', dpi=300)
@@ -537,10 +533,10 @@ if '110m_NRI' in data_cache:
 
 
 # =========================================================================================
-# --- GENERATE 5TH FIGURE: SUBSET SUMMARY (POINTS) ---
+# --- GENERATE 5TH FIGURE: SUBSET SUMMARY (POINTS: 2x2 GRID) ---
 # =========================================================================================
-if '110m_NRI' in csv_files:
-    print(f"\n--- Generating Subset Summary Plot (110m NRI Base) ---")
+if '110m_NRI' in data_cache:
+    print(f"\n--- Generating Subset Summary Plot (Random Points, 110m NRI Base) ---")
     
     df_110 = pd.read_csv(os.path.join(data_folder, csv_files['110m_NRI']))
     
@@ -563,7 +559,6 @@ if '110m_NRI' in csv_files:
     }
     
     c_points = data_cache['110m_NRI']['points']
-    c_lines = data_cache['110m_NRI']['lines']
     
     def compute_mae_dict_5(masks, col_prefix, exact_col, x_vals):
         mae_dict = {}
@@ -584,33 +579,26 @@ if '110m_NRI' in csv_files:
     woody_mae_dict = compute_mae_dict_5(wp_masks, 'Woody_Pct_pt_', 'Woody_Pct_Exact', c_points)
     fetch_mae_dict = compute_mae_dict_5(bgr_masks, 'Fetch_pt_', 'Fetch_Exact', c_points)
 
-    fig_sub, axes_sub = plt.subplots(nrows=5, ncols=2, figsize=(18, 18))
+    fig_sub, axes_sub = plt.subplots(nrows=2, ncols=2, figsize=(16, 11))
     master_lines_sub = []
     
     l = plot_subset_convergence(axes_sub[0, 0], c_points, bgr_mae_dict, 'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
     master_lines_sub.extend(l)
     
-    l = plot_subset_convergence(axes_sub[1, 0], c_points, herb_mae_dict, 'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    l = plot_subset_convergence(axes_sub[0, 1], c_points, herb_mae_dict, 'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
     master_lines_sub.extend(l)
     
-    l = plot_subset_convergence(axes_sub[1, 1], c_points, woody_mae_dict, 'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    l = plot_subset_convergence(axes_sub[1, 0], c_points, woody_mae_dict, 'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
     master_lines_sub.extend(l)
     
-    l = plot_subset_convergence(axes_sub[2, 0], c_points, fetch_mae_dict, 'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)')
+    l = plot_subset_convergence(axes_sub[1, 1], c_points, fetch_mae_dict, 'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)')
     master_lines_sub.extend(l)
-    
-    for i, cat in enumerate(gap_keys):
-        r, c = gap_coords[i]
-        cat_title = gap_cats[cat]
-        gap_mae_dict = compute_mae_dict_5(bgr_masks, f'{cat}_L_', f'{cat}_Exact', c_lines)
-        l = plot_subset_convergence(axes_sub[r, c], c_lines, gap_mae_dict, cat_title, 'Virtual Transect Length in Meters (Log Scale)', 'Absolute Error (pp)')
-        master_lines_sub.extend(l)
 
     master_labels_sub = [line.get_label() for line in master_lines_sub]
-    build_master_legend(axes_sub[0, 1], master_lines_sub, master_labels_sub, num_cols=2)
+    build_bottom_legend(fig_sub, master_lines_sub, master_labels_sub, num_cols=3, y_anchor=0.01)
     
-    fig_sub.suptitle('Cover Subset Convergence Summary (110m NRI Base)', fontsize=26, fontweight='bold', y=0.98)
-    fig_sub.tight_layout(rect=[0, 0.03, 1, 0.95], pad=2.5)  
+    fig_sub.suptitle('Random Point Cover Subset Convergence Summary (110m NRI Base)', fontsize=20, fontweight='bold', y=0.97)
+    fig_sub.tight_layout(rect=[0, 0.12, 1, 0.94], pad=2.5)  
 
     subset_img_path = os.path.join(out_folder, '110m_NRI_Subset_Summary.svg')
     plt.savefig(subset_img_path, format='svg', dpi=300)
@@ -649,7 +637,7 @@ if os.path.exists(rl_csv_path) and '110m_NRI' in data_cache:
         fetch_mae_rl.append(np.abs(df_rl[f'Fetch_pt_{pt}'] - df_rl['Fetch_Exact']).mean())
 
     fig_comp, axes_comp = plt.subplots(nrows=2, ncols=2, figsize=(14, 10))
-    master_lines_comp, master_labels_comp = [], []
+    master_lines_comp = []
 
     l = plot_comparison_convergence(axes_comp[0, 0], 
                                     c_data['points'], c_data['bgr_mae'], 'Pure Random Points', 
@@ -675,17 +663,9 @@ if os.path.exists(rl_csv_path) and '110m_NRI' in data_cache:
                                     'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)')
     master_lines_comp.extend(l)
 
-    handles_dict = {}
-    for line, label in zip(master_lines_comp, [line.get_label() for line in master_lines_comp]):
-        if label not in handles_dict:
-            handles_dict[label] = line
-            
-    fig_comp.legend(handles_dict.values(), handles_dict.keys(), 
-                    loc='lower center', ncol=2, fontsize=14, frameon=True, borderpad=1.0, 
-                    bbox_to_anchor=(0.5, 0.02))
+    build_bottom_legend(fig_comp, master_lines_comp, [line.get_label() for line in master_lines_comp], num_cols=2, y_anchor=0.02)
     
     fig_comp.suptitle('Convergence Comparison: Points vs. Random Lines (110m NRI Base)', fontsize=20, fontweight='bold', y=0.96)
-    
     fig_comp.tight_layout(rect=[0, 0.08, 1, 0.93], pad=2.5)  
 
     comp_img_path = os.path.join(out_folder, '110m_NRI_RandomLine_Comparison.svg')
@@ -695,12 +675,12 @@ if os.path.exists(rl_csv_path) and '110m_NRI' in data_cache:
 
 
 # =========================================================================================
-# --- GENERATE RANDOM LINE CONVERGENCE FIGURES (ACROSS 3 SCALES) ---
+# --- GENERATE RANDOM LINE CONVERGENCE FIGURES (ACROSS 3 SCALES: 5x2 GRID) ---
 # =========================================================================================
 rl_csv_files = {
-  '10m_Grid': 'SRER_Grid_10m_RandomLines.csv',
-  '30m_Grid': 'SRER_Grid_30m_RandomLines.csv',
-  '110m_NRI': 'SRER_NRI_Plots_110m_RandomLines.csv'
+    '10m_Grid': 'SRER_Grid_10m_RandomLines.csv',
+    '30m_Grid': 'SRER_Grid_30m_RandomLines.csv',
+    '110m_NRI': 'SRER_NRI_Plots_110m_RandomLines.csv'
 }
 
 fit_results_rl = {'10m_Grid': {}, '30m_Grid': {}, '110m_NRI': {}}
@@ -731,32 +711,28 @@ for scale_name, csv_filename in rl_csv_files.items():
     fetch_mae, fetch_rel = [], []
 
     for pt in points_rl_all:
-        # BGR Error
         bgr_mae.append(np.abs(df_rl_all[f'BGR_pt_{pt}'] - df_rl_all['BGR_Exact']).mean())
-        bgr_rel.append((np.abs(df_rl_all[f'BGR_pt_{pt}'] - df_rl_all['BGR_Exact']) / (df_rl_all['BGR_Exact'] + 1e-6) * 100).mean())
+        bgr_rel.append(calc_mre(df_rl_all[f'BGR_pt_{pt}'], df_rl_all['BGR_Exact']))
         
-        # Herbaceous Error
         h_col = f'Herb_Pct_pt_{pt}'
         if h_col in df_rl_all.columns and 'Herb_Pct_Exact' in df_rl_all.columns:
             herb_mae.append(np.abs(df_rl_all[h_col] - df_rl_all['Herb_Pct_Exact']).mean())
-            herb_rel.append((np.abs(df_rl_all[h_col] - df_rl_all['Herb_Pct_Exact']) / (df_rl_all['Herb_Pct_Exact'] + 1e-6) * 100).mean())
+            herb_rel.append(calc_mre(df_rl_all[h_col], df_rl_all['Herb_Pct_Exact']))
         else:
             herb_mae.append(np.nan)
             herb_rel.append(np.nan)
 
-        # Woody Error
         w_col = f'Woody_Pct_pt_{pt}'
         if w_col in df_rl_all.columns and 'Woody_Pct_Exact' in df_rl_all.columns:
             woody_mae.append(np.abs(df_rl_all[w_col] - df_rl_all['Woody_Pct_Exact']).mean())
-            woody_rel.append((np.abs(df_rl_all[w_col] - df_rl_all['Woody_Pct_Exact']) / (df_rl_all['Woody_Pct_Exact'] + 1e-6) * 100).mean())
+            woody_rel.append(calc_mre(df_rl_all[w_col], df_rl_all['Woody_Pct_Exact']))
         else:
             woody_mae.append(np.nan)
             woody_rel.append(np.nan)
 
-        # Fetch Error
         f_col = f'Fetch_pt_{pt}'
         fetch_mae.append(np.abs(df_rl_all[f_col] - df_rl_all['Fetch_Exact']).mean())
-        fetch_rel.append((np.abs(df_rl_all[f_col] - df_rl_all['Fetch_Exact']) / (df_rl_all['Fetch_Exact'] + 1e-6) * 100).mean())
+        fetch_rel.append(calc_mre(df_rl_all[f_col], df_rl_all['Fetch_Exact']))
         
     gap_data = {}
     for cat, title in gap_cats.items():
@@ -765,10 +741,9 @@ for scale_name, csv_filename in rl_csv_files.items():
         for ln in lines_rl_all:
             l_col = f'{cat}_L_{ln}'
             g_mae.append(np.abs(df_rl_all[l_col] - df_rl_all[exact_col]).mean())
-            g_rel.append((np.abs(df_rl_all[l_col] - df_rl_all[exact_col]) / (df_rl_all[exact_col] + 1e-6) * 100).mean())
+            g_rel.append(calc_mre(df_rl_all[l_col], df_rl_all[exact_col]))
         gap_data[cat] = {'title': title, 'mae': g_mae, 'rel': g_rel}
 
-    # Store all arrays, including MRE, into cache
     data_cache_rl[scale_name] = {
         'points': points_rl_all, 'lines': lines_rl_all,
         'bgr_mae': bgr_mae, 'bgr_rel': bgr_rel,
@@ -778,9 +753,6 @@ for scale_name, csv_filename in rl_csv_files.items():
         'gap_data': gap_data
     }
 
-    # ==========================================
-    # NEW: SPECIAL PRINTOUTS FOR 110m NRI
-    # ==========================================
     if scale_name == '110m_NRI':
         print(f"\n[110m NRI Random Lines] Mean Relative Errors at Target Points:")
         for target_pt in [10, 100, 300, 1000]:
@@ -789,12 +761,10 @@ for scale_name, csv_filename in rl_csv_files.items():
                 print(f"  {target_pt:>4} Points -> BGR: {bgr_rel[idx]:>6.2f}% | Herb: {herb_rel[idx]:>6.2f}% | Woody: {woody_rel[idx]:>6.2f}% | Fetch: {fetch_rel[idx]:>6.2f}%")
             else:
                 print(f"  {target_pt:>4} Points -> Data not available in dataset")
-    # ==========================================
 
     fig_rl, axes_rl = plt.subplots(nrows=5, ncols=2, figsize=(18, 18))
     master_lines_rl, master_labels_rl = [], []
     
-    # Passes relative errors (bgr_rel, herb_rel, etc.) to the plotting function
     res_bgr, l, lbl = plot_error_convergence(axes_rl[0, 0], points_rl_all, bgr_mae, bgr_rel, 'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
     fit_results_rl[scale_name]['Bare Ground Percentage'] = res_bgr['eq_text']
     fit_params_rl[scale_name]['Bare Ground Percentage'] = res_bgr['params']
@@ -835,7 +805,7 @@ for scale_name, csv_filename in rl_csv_files.items():
 
 
 # =========================================================================================
-# --- GENERATE CROSS-SCALE SUMMARY (RANDOM LINES) ---
+# --- GENERATE CROSS-SCALE SUMMARY (RANDOM LINES: 5x2 GRID) ---
 # =========================================================================================
 if '110m_NRI' in data_cache_rl:
     print(f"\n--- Generating Cross-Scale Summary Plot (1m Interval Random Lines mapped to 110m NRI Base) ---")
@@ -892,7 +862,7 @@ if '110m_NRI' in data_cache_rl:
 
 
 # =========================================================================================
-# --- GENERATE SUBSET SUMMARY (RANDOM LINES) ---
+# --- GENERATE SUBSET SUMMARY (RANDOM LINES: 5x2 GRID) ---
 # =========================================================================================
 rl_csv_path_110 = os.path.join(data_folder, 'SRER_NRI_Plots_110m_RandomLines.csv')
 if os.path.exists(rl_csv_path_110) and '110m_NRI' in data_cache_rl:
