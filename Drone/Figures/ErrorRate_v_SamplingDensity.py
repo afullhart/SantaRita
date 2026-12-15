@@ -943,9 +943,6 @@ if os.path.exists(rl_csv_path_110) and '110m_NRI' in data_cache_rl:
     plt.close() 
     print(f"Saved subset summary figure 8 to: {subset_img_path8}")
 
-print("\nAll 11 comprehensive plots successfully generated!")
-
-
 
 # =========================================================================================
 # --- GENERATE COMPACT 3x2 FIGURE: 110M TRANSECTS VS. POINTS + COMBINED CGF SUBPLOT ---
@@ -1041,13 +1038,13 @@ def plot_110m_tp_compact_panel(ax, x_lines, y_lines, x_pts, y_pts, title, x_labe
     ax.grid(True, which="major", ls="--", alpha=0.5)
 
     if y_min_zoom != np.inf and y_max_zoom != -np.inf:
-        y_margin = (y_max_zoom - y_min_zoom) * 0.1
-        if y_margin == 0:
-            y_margin = y_max_zoom * 0.1
-        ax.set_ylim(max(0, y_min_zoom - y_margin), y_max_zoom + y_margin)
+        y_range = y_max_zoom - y_min_zoom
+        if y_range == 0:
+            y_range = y_max_zoom
+        ax.set_ylim(max(0, y_min_zoom - y_range * 0.08), y_max_zoom + y_range * 0.16)
 
     ax.text(
-        0.95, 0.95, '\n'.join(eq_texts), transform=ax.transAxes, fontsize=13.5,
+        0.97, 0.95, '\n'.join(eq_texts), transform=ax.transAxes, fontsize=16.5,
         verticalalignment='top', horizontalalignment='right',
         bbox=dict(boxstyle='round', facecolor='white', alpha=0.85, edgecolor='gray')
     )
@@ -1148,10 +1145,10 @@ def plot_110m_cgf_combined_panel(ax, x_lines, gap_data, gap_keys_list):
 
     if y_min_zoom != np.inf and y_max_zoom != -np.inf:
         y_range = y_max_zoom - y_min_zoom
-        ax.set_ylim(max(0, y_min_zoom - y_range * 0.08), y_max_zoom + y_range * 0.22)
+        ax.set_ylim(max(0, y_min_zoom - y_range * 0.08), y_max_zoom + y_range * 0.68)
 
     ax.text(
-        0.96, 0.96, '\n'.join(eq_texts), transform=ax.transAxes, fontsize=11.5,
+        0.97, 0.96, '\n'.join(eq_texts), transform=ax.transAxes, fontsize=14.5,
         verticalalignment='top', horizontalalignment='right',
         bbox=dict(boxstyle='round', facecolor='white', alpha=0.88, edgecolor='gray')
     )
@@ -1200,22 +1197,22 @@ if '110m_NRI' in data_cache and '110m_NRI' in data_cache_rl:
 
     leg_tp = leg_ax_cmp.legend(
         tp_dict_cmp.values(), tp_dict_cmp.keys(),
-        loc='upper center', bbox_to_anchor=(0.5, 1.05),
-        ncol=1, fontsize=14, frameon=True, borderpad=0.75,
-        title='Cover & Mean Fetch', title_fontsize=15.5
+        loc='upper center', bbox_to_anchor=(0.5, 1.06),
+        ncol=1, fontsize=17, frameon=True, borderpad=0.75,
+        title='Cover & Mean Fetch', title_fontsize=18.5
     )
     leg_ax_cmp.add_artist(leg_tp)
 
     leg_cgf = leg_ax_cmp.legend(
         cgf_handles_cmp, cgf_labels_cmp,
-        loc='lower center', bbox_to_anchor=(0.5, -0.05),
-        ncol=2, fontsize=13.5, frameon=True, borderpad=0.75,
-        title='Canopy Gap Fractions (5 cm Interval)', title_fontsize=15.5
+        loc='lower center', bbox_to_anchor=(0.5, -0.06),
+        ncol=2, fontsize=16.5, frameon=True, borderpad=0.75,
+        title='Canopy Gap Fractions (5 cm Interval)', title_fontsize=18.5
     )
     leg_ax_cmp.add_artist(leg_cgf)
 
     fig_cmp.suptitle(
-        'Landscape-Average Convergence:\nRandomized Transects vs. Random Points and Randomized CGF Transects',
+        'Landscape-Average Convergence:\nRandomized Transects vs. Random Points (and Randomized CGF Transects)',
         fontsize=19, fontweight='bold', y=0.985
     )
     fig_cmp.tight_layout(rect=[0, 0.01, 1, 0.94], pad=0.6, h_pad=2.0, w_pad=2.0)
@@ -1224,3 +1221,5 @@ if '110m_NRI' in data_cache and '110m_NRI' in data_cache_rl:
     plt.savefig(cmp_img_path, format='svg', dpi=300)
     plt.close(fig_cmp)
     print(f"Saved compact 3x2 Transects vs. Points + Combined CGF figure to: {cmp_img_path}")
+
+print("\nAll 12 comprehensive plots successfully generated!")
