@@ -340,35 +340,36 @@ rho_annot = create_2dec_annot(rho_pivot)
 def build_formatted_subtable(annot_array, ref_pivot, na_str='–'):
     """Converts a formatted annotation array into a DataFrame matching ref_pivot."""
     sub_df = pd.DataFrame(annot_array, index=ref_pivot.index, columns=ref_pivot.columns)
-    sub_df.columns = [c.replace('cm', '') for c in sub_df.columns]  # Compact interval headers: 5, 25, 50, 100, 200
+    sub_df.index = [idx.replace('-', '–') for idx in sub_df.index]      # En-dash for CGF ranges
+    sub_df.columns = [c.replace('cm', '') for c in sub_df.columns]      # Compact interval headers: 5, 25, 50, 100, 200
     return sub_df.replace("", na_str)
 
-# Panel A: Error & Precision (3 metrics column-wise)
+# Top block: Error & Precision (3 metrics column-wise)
 panel_a_dict = {
     'Mean 95% PI Width': build_formatted_subtable(mpiw_annot, mpiw_pivot),
     'Percent Bias (PBIAS, %)': build_formatted_subtable(pbias_annot, pbias_pivot),
     'Mean Absolute Error (MAE)': build_formatted_subtable(mae_annot, mae_pivot),
 }
-panel_a_df = pd.concat(panel_a_dict, axis=1, names=['Performance Metric', 'Interval (cm)'])
-panel_a_df.index.name = 'Indicator'
+panel_a_df = pd.concat(panel_a_dict, axis=1, names=['Error & Precision', 'Sampling Interval (cm)'])
+panel_a_df.index.name = None
 
-# Panel B: Correlation & Slope (3 metrics column-wise)
+# Bottom block: Correlation & Slope (3 metrics column-wise)
 panel_b_dict = {
     'Pearson Correlation (r)': build_formatted_subtable(r_annot, r_pivot),
     'Spearman Rank Correlation (ρ)': build_formatted_subtable(rho_annot, rho_pivot),
     "Sen's Slope (* p < 0.05 vs. 1:1)": build_formatted_subtable(sens_annot, sens_pivot),
 }
-panel_b_df = pd.concat(panel_b_dict, axis=1, names=['Performance Metric', 'Interval (cm)'])
-panel_b_df.index.name = 'Indicator'
+panel_b_df = pd.concat(panel_b_dict, axis=1, names=['Correlation & Slope', 'Sampling Interval (cm)'])
+panel_b_df.index.name = None
 
 # Print both stacked blocks in console without truncation
 with pd.option_context('display.max_rows', None, 'display.max_columns', None, 'display.width', 180):
-    print("\nPanel A — Error & Precision:")
+    print("\nError & Precision:")
     print(panel_a_df)
-    print("\nPanel B — Correlation & Slope:")
+    print("\nCorrelation & Slope:")
     print(panel_b_df)
 
-# Export stacked panels to a single Excel sheet (preserves text formatting & merged headers)
+# Export stacked blocks to a single Excel sheet (preserves text formatting & merged headers)
 try:
     xlsx_table_path = r'C:\Users\andre\ScatterPlots\Combined_Summary_Table_Stacked.xlsx'
     with pd.ExcelWriter(xlsx_table_path, engine='openpyxl') as writer:
@@ -378,7 +379,7 @@ try:
 except ImportError:
     print("Note: Install 'openpyxl' (pip install openpyxl) to export the .xlsx file.")
 
-# Export directly to a formatted single-page Landscape Word table (optional; requires python-docx)
+# Export directly to a formatted single-page Landscape Word table (requires python-docx)
 try:
     from docx import Document
     from docx.shared import Inches, Pt, RGBColor
@@ -416,6 +417,9 @@ try:
                 el.set(qn('w:space'), '0')
                 el.set(qn('w:color'), spec.get('color', '000000'))
 
+    def _set_row_cant_split(row):
+        row._tr.get_or_add_trPr().append(OxmlElement('w:cantSplit'))
+
     def _fmt_cell(cell, text, bold=False, italic=False, size=8.5, align=WD_ALIGN_PARAGRAPH.CENTER, color=RGBColor(0x1F, 0x29, 0x37)):
         cell.text = ''
         p = cell.paragraphs[0]
@@ -438,6 +442,24 @@ try:
     sec.left_margin = sec.right_margin = Inches(0.5)
     sec.top_margin = sec.bottom_margin = Inches(0.45)
 
+    # Table caption
+    caption = doc.add_paragraph()
+    caption.paragraph_format.space_before = Pt(0)
+    caption.paragraph_format.space_after = Pt(6)
+    caption.paragraph_format.line_spacing = 1.1
+    r_bold = caption.add_run('Table 1. ')
+    r_bold.bold = True
+    r_bold.font.name = 'Calibri'
+    r_bold.font.size = Pt(10)
+    r_bold.font.color.rgb = RGBColor(0x11, 0x18, 0x27)
+    r_body = caption.add_run(
+        'Paired estimation error, precision, and correlation statistics comparing exhaustive plot-wide UAS benchmarks '
+        'against virtual three-spoke radial transect estimates across sampling intervals for 110 m circular plots (n = 202).'
+    )
+    r_body.font.name = 'Calibri'
+    r_body.font.size = Pt(10)
+    r_body.font.color.rgb = RGBColor(0x1F, 0x29, 0x37)
+
     n_ind = len(panel_a_df.index)
     tbl = doc.add_table(rows=(n_ind + 2) * 2, cols=16)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -455,9 +477,11 @@ try:
     B_GROUP = {'val': 'single', 'sz': 4,  'color': 'CBD5E1'}
     B_NONE  = {'val': 'none',   'sz': 0,  'color': 'FFFFFF'}
 
-    for p_idx, (p_label, p_dict) in enumerate([('A. Error & Precision', panel_a_dict), ('B. Correlation & Slope', panel_b_dict)]):
+    for p_idx, (p_label, p_dict) in enumerate([('Error & Precision', panel_a_dict), ('Correlation & Slope', panel_b_dict)]):
         start_r = p_idx * (n_ind + 2)
         r_top, r_sub = tbl.rows[start_r], tbl.rows[start_r + 1]
+        _set_row_cant_split(r_top)
+        _set_row_cant_split(r_sub)
         for ci, w in enumerate(col_widths):
             r_top.cells[ci].width = r_sub.cells[ci].width = w
 
@@ -465,8 +489,8 @@ try:
         _set_shading(r_sub.cells[0], 'F3F5F8')
         _set_margins(r_top.cells[0], 55, 40, 60, 40)
         _set_margins(r_sub.cells[0], 35, 45, 60, 40)
-        _fmt_cell(r_top.cells[0], p_label, bold=True, size=8.5, align=WD_ALIGN_PARAGRAPH.LEFT)
-        _fmt_cell(r_sub.cells[0], 'Indicator \\ Interval (cm)', bold=True, italic=True, size=8, align=WD_ALIGN_PARAGRAPH.LEFT)
+        _fmt_cell(r_top.cells[0], p_label, bold=True, size=8.5, align=WD_ALIGN_PARAGRAPH.LEFT, color=RGBColor(0x11, 0x18, 0x27))
+        _fmt_cell(r_sub.cells[0], 'Sampling Interval (cm)', bold=True, italic=True, size=8, align=WD_ALIGN_PARAGRAPH.LEFT, color=RGBColor(0x37, 0x41, 0x51))
         _set_borders(r_top.cells[0], top=B_HEAVY, bottom=B_LIGHT, right=B_GROUP)
         _set_borders(r_sub.cells[0], bottom=B_MED, right=B_GROUP)
 
@@ -476,18 +500,19 @@ try:
             merged.width = Inches(0.59 * 5)
             _set_shading(merged, 'E5E9F0')
             _set_margins(merged, 55, 40, 30, 30)
-            _fmt_cell(merged, m_name, bold=True, size=9)
+            _fmt_cell(merged, m_name, bold=True, size=9, color=RGBColor(0x11, 0x18, 0x27))
             _set_borders(merged, top=B_HEAVY, bottom=B_LIGHT, left=B_GROUP, right=(B_GROUP if gi < 2 else B_NONE))
 
             for ii, iv in enumerate(sub_df.columns):
                 cell = r_sub.cells[cs + ii]
                 _set_shading(cell, 'F3F5F8')
                 _set_margins(cell, 35, 45, 20, 20)
-                _fmt_cell(cell, iv, bold=True, size=8.5)
+                _fmt_cell(cell, iv, bold=True, size=8.5, color=RGBColor(0x37, 0x41, 0x51))
                 _set_borders(cell, bottom=B_MED, left=(B_GROUP if ii == 0 else B_NONE), right=(B_GROUP if ii == 4 and gi < 2 else B_NONE))
 
         for di, ind in enumerate(panel_a_df.index):
             row = tbl.rows[start_r + 2 + di]
+            _set_row_cant_split(row)
             is_last = (di == n_ind - 1)
             row_bot = B_HEAVY if (is_last and p_idx == 1) else (B_LIGHT if di == 3 else B_NONE)
             zebra = (di % 2 == 1)
@@ -496,7 +521,7 @@ try:
             c0.width = col_widths[0]
             if zebra: _set_shading(c0, 'F9FAFB')
             _set_margins(c0, 32, 55 if is_last else 32, 60, 40)
-            _fmt_cell(c0, ind, bold=True, size=8.5, align=WD_ALIGN_PARAGRAPH.LEFT)
+            _fmt_cell(c0, ind, bold=True, size=8.5, align=WD_ALIGN_PARAGRAPH.LEFT, color=RGBColor(0x11, 0x18, 0x27))
             _set_borders(c0, bottom=row_bot, right=B_GROUP)
 
             for gi, (_, sub_df) in enumerate(p_dict.items()):
@@ -508,6 +533,23 @@ try:
                     txt_col = RGBColor(0x9C, 0xA3, 0xAF) if val == '–' else RGBColor(0x1F, 0x29, 0x37)
                     _fmt_cell(cell, val, bold=str(val).endswith('*'), size=8.5, color=txt_col)
                     _set_borders(cell, bottom=row_bot, left=(B_GROUP if ii == 0 else B_NONE), right=(B_GROUP if ii == 4 and gi < 2 else B_NONE))
+
+    # Table footnote
+    fn = doc.add_paragraph()
+    fn.paragraph_format.space_before = Pt(5)
+    fn.paragraph_format.space_after = Pt(0)
+    fn.paragraph_format.line_spacing = 1.05
+    r_fn = fn.add_run(
+        'Notes: Units for Mean 95% Prediction Interval (PI) Width and Mean Absolute Error (MAE) are percentage points for '
+        'bare ground cover (BGR), herbaceous cover (HP), woody cover (WP), and canopy gap fraction (CGF) bins, and meters (m) '
+        'for mean fetch (MF). Canopy gap fraction bins (cm) were evaluated exclusively at the 5 cm pixel resolution approximating '
+        'continuous line sampling (dashes indicate untested intervals). Asterisks (*) denote Theil–Sen slopes significantly different '
+        'from 1.0 based on a one-tailed Mann–Kendall test on residual errors (α = 0.05).'
+    )
+    r_fn.font.name = 'Calibri'
+    r_fn.font.size = Pt(8.5)
+    r_fn.italic = True
+    r_fn.font.color.rgb = RGBColor(0x4B, 0x55, 0x63)
 
     docx_table_path = r'C:\Users\andre\ScatterPlots\Combined_Summary_Table_Stacked.docx'
     doc.save(docx_table_path)
