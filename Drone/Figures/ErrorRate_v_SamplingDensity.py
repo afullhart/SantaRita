@@ -944,3 +944,283 @@ if os.path.exists(rl_csv_path_110) and '110m_NRI' in data_cache_rl:
     print(f"Saved subset summary figure 8 to: {subset_img_path8}")
 
 print("\nAll 11 comprehensive plots successfully generated!")
+
+
+
+# =========================================================================================
+# --- GENERATE COMPACT 3x2 FIGURE: 110M TRANSECTS VS. POINTS + COMBINED CGF SUBPLOT ---
+# =========================================================================================
+def plot_110m_tp_compact_panel(ax, x_lines, y_lines, x_pts, y_pts, title, x_label, y_label):
+    """Plots 110 m landscape-scale empirical MAE datapoints and power-law fits for
+    1 m randomized transects vs. spatially random points."""
+    ax.set_title(title, fontsize=18, fontweight='bold')
+    ax.set_xlabel(x_label, fontsize=16)
+    ax.set_ylabel(y_label, color='black', fontsize=16)
+    ax.tick_params(axis='y', labelsize=14, labelcolor='black')
+    ax.tick_params(axis='x', labelsize=14)
+
+    y_min_zoom, y_max_zoom = np.inf, -np.inf
+    legend_handles, legend_labels = [], []
+    eq_texts = []
+
+    series_specs = [
+        (x_lines, y_lines, 'Transects', 'Randomized Transects (1 m Interval)', 'tab:blue', '-',  's'),
+        (x_pts,   y_pts,   'Points',    'Randomized Points',                   'tab:red',  '--', 'o'),
+    ]
+
+    all_x_combined = set()
+    for x_vals, mae_errs, short_lbl, full_lbl, color, ls, marker in series_specs:
+        all_x_combined.update(x_vals)
+
+        x_arr = np.array(x_vals, dtype=float)
+        y_arr = np.array(mae_errs, dtype=float)
+        valid_mask = ~np.isnan(y_arr) & ~np.isnan(x_arr)
+        x_valid = x_arr[valid_mask]
+        y_valid = y_arr[valid_mask]
+
+        fit_mask = x_valid >= 5
+        x_fit = x_valid[fit_mask]
+        y_fit = y_valid[fit_mask]
+
+        # Plot empirical MAE datapoints
+        ax.plot(
+            x_fit, y_fit, marker=marker, markersize=6, linestyle='',
+            color=color, alpha=0.55
+        )
+
+        if len(y_fit) > 0:
+            y_min_zoom = min(y_min_zoom, np.min(y_fit))
+            y_max_zoom = max(y_max_zoom, np.max(y_fit))
+
+        if len(x_fit) >= 3:
+            try:
+                p0 = [np.max(y_fit), 0.5, np.min(y_fit)]
+                bounds = ([-np.inf, 0.01, -np.inf], [np.inf, 5.0, np.inf])
+                params, _ = curve_fit(power_law, x_fit, y_fit, p0=p0, bounds=bounds, maxfev=10000)
+                a, b, c_param = params
+
+                x_smooth = np.geomspace(np.min(x_fit), np.max(x_fit), 200)
+                y_smooth = power_law(x_smooth, a, b, c_param)
+                y_min_zoom = min(y_min_zoom, np.min(y_smooth))
+                y_max_zoom = max(y_max_zoom, np.max(y_smooth))
+
+                ax.plot(x_smooth, y_smooth, linestyle=ls, color=color, linewidth=2.2)
+
+                # Combined marker + line legend handle
+                h_leg, = ax.plot(
+                    [], [], linestyle=ls, marker=marker, markersize=6.5,
+                    color=color, linewidth=2.2, label=full_lbl
+                )
+                legend_handles.append(h_leg)
+                legend_labels.append(full_lbl)
+
+                y_pred = power_law(x_fit, a, b, c_param)
+                ss_res = np.sum((y_fit - y_pred) ** 2)
+                ss_tot = np.sum((y_fit - np.mean(y_fit)) ** 2)
+                r2 = 1 - (ss_res / ss_tot)
+
+                r2_str = ">0.999" if r2 > 0.999 else f"{r2:.3f}"
+                c_str = format_c_term(c_param)
+                eq_texts.append(fr'$\bf{{{short_lbl}:}}$ $y = {a:.2f}x^{{-{b:.2f}}} {c_str} \ (R^2 = {r2_str})$')
+            except Exception as e:
+                print(f"Warning: Could not fit {short_lbl} curve for {title} - {e}")
+                eq_texts.append(fr'$\bf{{{short_lbl}:}}$ Fit Failed')
+        else:
+            eq_texts.append(fr'$\bf{{{short_lbl}:}}$ Not enough data')
+
+    ax.set_xscale('log')
+    filtered_x_vals = sorted([x for x in all_x_combined if x >= 5])
+    ax.set_xticks(filtered_x_vals)
+    ax.set_xticklabels(
+        [str(int(x)) if float(x).is_integer() else str(x) for x in filtered_x_vals],
+        rotation=45
+    )
+    if filtered_x_vals:
+        ax.set_xlim(left=min(filtered_x_vals) * 0.9, right=max(filtered_x_vals) * 1.1)
+
+    ax.grid(True, which="major", ls="--", alpha=0.5)
+
+    if y_min_zoom != np.inf and y_max_zoom != -np.inf:
+        y_margin = (y_max_zoom - y_min_zoom) * 0.1
+        if y_margin == 0:
+            y_margin = y_max_zoom * 0.1
+        ax.set_ylim(max(0, y_min_zoom - y_margin), y_max_zoom + y_margin)
+
+    ax.text(
+        0.95, 0.95, '\n'.join(eq_texts), transform=ax.transAxes, fontsize=13.5,
+        verticalalignment='top', horizontalalignment='right',
+        bbox=dict(boxstyle='round', facecolor='white', alpha=0.85, edgecolor='gray')
+    )
+    return legend_handles, legend_labels
+
+
+def plot_110m_cgf_combined_panel(ax, x_lines, gap_data, gap_keys_list):
+    """Plots all five 110 m CGF gap-length bins (empirical MAE datapoints + power-law fits)
+    inside a single subplot."""
+    ax.set_title('Canopy Gap Fractions (All Gap Bins)', fontsize=18, fontweight='bold')
+    ax.set_xlabel('Virtual Transect Length in Meters (Log Scale)', fontsize=16)
+    ax.set_ylabel('Absolute Error (pp)', color='black', fontsize=16)
+    ax.tick_params(axis='y', labelsize=14, labelcolor='black')
+    ax.tick_params(axis='x', labelsize=14)
+
+    # Color progression matched to Figures 3 & 8 across increasing gap sizes
+    cgf_styles = {
+        'Gap_0_24':    ('0-24 cm',    r'0\mathrm{-}24\ cm',    '#4c78a8', '-',               'o'),
+        'Gap_25_50':   ('25-50 cm',   r'25\mathrm{-}50\ cm',   '#5f9ea0', '--',              's'),
+        'Gap_51_100':  ('51-100 cm',  r'51\mathrm{-}100\ cm',  '#3cb371', '-.',              '^'),
+        'Gap_101_200': ('101-200 cm', r'101\mathrm{-}200\ cm', '#ff8c00', ':',               'D'),
+        'Gap_gt_200':  ('>200 cm',    r'>200\ cm',             '#b22222', (0, (5, 2, 1, 2)), 'v'),
+    }
+
+    x_arr = np.array(x_lines, dtype=float)
+    y_min_zoom, y_max_zoom = np.inf, -np.inf
+    cgf_handles, cgf_labels = [], []
+    eq_texts = []
+
+    for cat in gap_keys_list:
+        short_lbl, math_lbl, color, ls, marker = cgf_styles[cat]
+        y_arr = np.array(gap_data[cat]['mae'], dtype=float)
+        valid_mask = ~np.isnan(y_arr) & ~np.isnan(x_arr)
+        x_valid = x_arr[valid_mask]
+        y_valid = y_arr[valid_mask]
+
+        fit_mask = x_valid >= 5
+        x_fit = x_valid[fit_mask]
+        y_fit = y_valid[fit_mask]
+
+        # Plot empirical MAE datapoints
+        ax.plot(
+            x_fit, y_fit, marker=marker, markersize=5.5, linestyle='',
+            color=color, alpha=0.55
+        )
+
+        if len(y_fit) > 0:
+            y_min_zoom = min(y_min_zoom, np.min(y_fit))
+            y_max_zoom = max(y_max_zoom, np.max(y_fit))
+
+        if len(x_fit) >= 3:
+            try:
+                p0 = [np.max(y_fit), 0.5, np.min(y_fit)]
+                bounds = ([-np.inf, 0.01, -np.inf], [np.inf, 5.0, np.inf])
+                params, _ = curve_fit(power_law, x_fit, y_fit, p0=p0, bounds=bounds, maxfev=10000)
+                a, b, c_param = params
+
+                x_smooth = np.geomspace(np.min(x_fit), np.max(x_fit), 200)
+                y_smooth = power_law(x_smooth, a, b, c_param)
+                y_min_zoom = min(y_min_zoom, np.min(y_smooth))
+                y_max_zoom = max(y_max_zoom, np.max(y_smooth))
+
+                ax.plot(x_smooth, y_smooth, linestyle=ls, color=color, linewidth=2.0)
+
+                # Combined marker + line legend handle
+                h_leg, = ax.plot(
+                    [], [], linestyle=ls, marker=marker, markersize=6,
+                    color=color, linewidth=2.0, label=f'CGF {short_lbl}'
+                )
+                cgf_handles.append(h_leg)
+                cgf_labels.append(f'CGF {short_lbl}')
+
+                y_pred = power_law(x_fit, a, b, c_param)
+                ss_res = np.sum((y_fit - y_pred) ** 2)
+                ss_tot = np.sum((y_fit - np.mean(y_fit)) ** 2)
+                r2 = 1 - (ss_res / ss_tot)
+
+                r2_str = ">0.999" if r2 > 0.999 else f"{r2:.3f}"
+                c_str = format_c_term(c_param)
+                eq_texts.append(fr'$\bf{{{math_lbl}:}}$ $y = {a:.2f}x^{{-{b:.2f}}} {c_str} \ (R^2 = {r2_str})$')
+            except Exception as e:
+                print(f"Warning: Could not fit CGF {short_lbl} curve - {e}")
+                eq_texts.append(fr'$\bf{{{math_lbl}:}}$ Fit Failed')
+        else:
+            eq_texts.append(fr'$\bf{{{math_lbl}:}}$ Not enough data')
+
+    ax.set_xscale('log')
+    filtered_x_vals = sorted([x for x in x_lines if x >= 5])
+    ax.set_xticks(filtered_x_vals)
+    ax.set_xticklabels(
+        [str(int(x)) if float(x).is_integer() else str(x) for x in filtered_x_vals],
+        rotation=45
+    )
+    if filtered_x_vals:
+        ax.set_xlim(left=min(filtered_x_vals) * 0.9, right=max(filtered_x_vals) * 1.1)
+
+    ax.grid(True, which="major", ls="--", alpha=0.5)
+
+    if y_min_zoom != np.inf and y_max_zoom != -np.inf:
+        y_range = y_max_zoom - y_min_zoom
+        ax.set_ylim(max(0, y_min_zoom - y_range * 0.08), y_max_zoom + y_range * 0.22)
+
+    ax.text(
+        0.96, 0.96, '\n'.join(eq_texts), transform=ax.transAxes, fontsize=11.5,
+        verticalalignment='top', horizontalalignment='right',
+        bbox=dict(boxstyle='round', facecolor='white', alpha=0.88, edgecolor='gray')
+    )
+    return cgf_handles, cgf_labels
+
+
+if '110m_NRI' in data_cache and '110m_NRI' in data_cache_rl:
+    print(f"\n--- Generating Compact 3x2 Summary Plot (110m Transects vs. Points + Combined CGF) ---")
+    c_pts_110_cmp = data_cache['110m_NRI']
+    c_rl_110_cmp = data_cache_rl['110m_NRI']
+
+    fig_cmp, axes_cmp = plt.subplots(nrows=3, ncols=2, figsize=(16, 15))
+    tp_handles_cmp, tp_labels_cmp = [], []
+
+    compact_point_panels = [
+        ((0, 0), 'bgr_mae',   'Bare Ground Percentage', 'Absolute Error (pp)'),
+        ((0, 1), 'herb_mae',  'Herb Cover Percentage',  'Absolute Error (pp)'),
+        ((1, 0), 'woody_mae', 'Woody Cover Percentage', 'Absolute Error (pp)'),
+        ((1, 1), 'fetch_mae', 'Mean Fetch',             'Absolute Error (m)'),
+    ]
+
+    for (r, c), key, title, y_lbl in compact_point_panels:
+        h, lbl = plot_110m_tp_compact_panel(
+            axes_cmp[r, c],
+            c_rl_110_cmp['points'], c_rl_110_cmp[key],
+            c_pts_110_cmp['points'], c_pts_110_cmp[key],
+            title, 'Number of Sampled Points (Log Scale)', y_lbl
+        )
+        tp_handles_cmp.extend(h)
+        tp_labels_cmp.extend(lbl)
+
+    # Combined Canopy Gap Fraction subplot at bottom-left
+    cgf_handles_cmp, cgf_labels_cmp = plot_110m_cgf_combined_panel(
+        axes_cmp[2, 0], c_rl_110_cmp['lines'], c_rl_110_cmp['gap_data'], gap_keys
+    )
+
+    # Deduplicate Cover & Mean Fetch legend entries
+    tp_dict_cmp = {}
+    for h, l in zip(tp_handles_cmp, tp_labels_cmp):
+        if l not in tp_dict_cmp:
+            tp_dict_cmp[l] = h
+
+    # Two stacked legend boxes with clean vertical separation in bottom-right panel (2, 1)
+    leg_ax_cmp = axes_cmp[2, 1]
+    leg_ax_cmp.axis('off')
+
+    leg_tp = leg_ax_cmp.legend(
+        tp_dict_cmp.values(), tp_dict_cmp.keys(),
+        loc='upper center', bbox_to_anchor=(0.5, 1.05),
+        ncol=1, fontsize=14, frameon=True, borderpad=0.75,
+        title='Cover & Mean Fetch', title_fontsize=15.5
+    )
+    leg_ax_cmp.add_artist(leg_tp)
+
+    leg_cgf = leg_ax_cmp.legend(
+        cgf_handles_cmp, cgf_labels_cmp,
+        loc='lower center', bbox_to_anchor=(0.5, -0.05),
+        ncol=2, fontsize=13.5, frameon=True, borderpad=0.75,
+        title='Canopy Gap Fractions (5 cm Interval)', title_fontsize=15.5
+    )
+    leg_ax_cmp.add_artist(leg_cgf)
+
+    fig_cmp.suptitle(
+        'Landscape-Average Convergence:\nRandomized Transects vs. Random Points and Randomized CGF Transects',
+        fontsize=19, fontweight='bold', y=0.985
+    )
+    fig_cmp.tight_layout(rect=[0, 0.01, 1, 0.94], pad=0.6, h_pad=2.0, w_pad=2.0)
+
+    cmp_img_path = os.path.join(out_folder, '110m_Circular_Transects_vs_Points_CompactCGF.svg')
+    plt.savefig(cmp_img_path, format='svg', dpi=300)
+    plt.close(fig_cmp)
+    print(f"Saved compact 3x2 Transects vs. Points + Combined CGF figure to: {cmp_img_path}")
