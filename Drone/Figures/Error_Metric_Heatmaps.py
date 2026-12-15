@@ -331,6 +331,7 @@ plt.show()
 
 print("Processing complete. Heatmaps saved to C:\\Users\\andre\\ScatterPlots\\")
 
+
 # ====================================================================
 # 9. COMBINED TWO-STACKED 3-METRIC SUMMARY TABLE (FIGURES 4, 5 [NO MRE], & 6)
 # ====================================================================
@@ -371,7 +372,7 @@ with pd.option_context('display.max_rows', None, 'display.max_columns', None, 'd
 
 # Export stacked blocks to a single Excel sheet (preserves text formatting & merged headers)
 try:
-    xlsx_table_path = r'C:\Users\andre\ScatterPlots\Combined_Summary_Table_Stacked.xlsx'
+    xlsx_table_path = r'C:\Users\andre\ScatterPlots\Combined_Error_Summary_Table.xlsx'
     with pd.ExcelWriter(xlsx_table_path, engine='openpyxl') as writer:
         panel_a_df.to_excel(writer, sheet_name='Summary_Table', startrow=0)
         panel_b_df.to_excel(writer, sheet_name='Summary_Table', startrow=len(panel_a_df) + 4)
@@ -379,7 +380,7 @@ try:
 except ImportError:
     print("Note: Install 'openpyxl' (pip install openpyxl) to export the .xlsx file.")
 
-# Export directly to a formatted single-page Landscape Word table (requires python-docx)
+# Export directly to a formatted single-page Landscape Word table with standard 1.0" margins (requires python-docx)
 try:
     from docx import Document
     from docx.shared import Inches, Pt, RGBColor
@@ -392,7 +393,7 @@ try:
     def _set_shading(cell, fill_hex):
         cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>'))
 
-    def _set_margins(cell, top=35, bottom=35, left=45, right=45):
+    def _set_margins(cell, top=28, bottom=28, left=30, right=30):
         tcMar = OxmlElement('w:tcMar')
         for m, val in [('top', top), ('bottom', bottom), ('left', left), ('right', right)]:
             node = OxmlElement(f'w:{m}')
@@ -420,7 +421,7 @@ try:
     def _set_row_cant_split(row):
         row._tr.get_or_add_trPr().append(OxmlElement('w:cantSplit'))
 
-    def _fmt_cell(cell, text, bold=False, italic=False, size=8.5, align=WD_ALIGN_PARAGRAPH.CENTER, color=RGBColor(0x1F, 0x29, 0x37)):
+    def _fmt_cell(cell, text, bold=False, italic=False, size=8, align=WD_ALIGN_PARAGRAPH.CENTER, color=RGBColor(0x1F, 0x29, 0x37)):
         cell.text = ''
         p = cell.paragraphs[0]
         p.alignment = align
@@ -439,25 +440,25 @@ try:
     sec = doc.sections[0]
     sec.orientation = WD_ORIENT.LANDSCAPE
     sec.page_width, sec.page_height = Inches(11.0), Inches(8.5)
-    sec.left_margin = sec.right_margin = Inches(0.5)
-    sec.top_margin = sec.bottom_margin = Inches(0.45)
+    sec.left_margin = sec.right_margin = Inches(1.0)
+    sec.top_margin = sec.bottom_margin = Inches(1.0)
 
     # Table caption
     caption = doc.add_paragraph()
     caption.paragraph_format.space_before = Pt(0)
-    caption.paragraph_format.space_after = Pt(6)
-    caption.paragraph_format.line_spacing = 1.1
+    caption.paragraph_format.space_after = Pt(5)
+    caption.paragraph_format.line_spacing = 1.08
     r_bold = caption.add_run('Table 1. ')
     r_bold.bold = True
     r_bold.font.name = 'Calibri'
-    r_bold.font.size = Pt(10)
+    r_bold.font.size = Pt(9.5)
     r_bold.font.color.rgb = RGBColor(0x11, 0x18, 0x27)
     r_body = caption.add_run(
         'Paired estimation error, precision, and correlation statistics comparing exhaustive plot-wide UAS benchmarks '
         'against virtual three-spoke radial transect estimates across sampling intervals for 110 m circular plots (n = 202).'
     )
     r_body.font.name = 'Calibri'
-    r_body.font.size = Pt(10)
+    r_body.font.size = Pt(9.5)
     r_body.font.color.rgb = RGBColor(0x1F, 0x29, 0x37)
 
     n_ind = len(panel_a_df.index)
@@ -469,8 +470,13 @@ try:
         '<w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders>'
     ))
     tbl._tbl.tblPr.append(parse_xml(f'<w:tblLayout {nsdecls("w")} w:type="fixed"/>'))
+    tbl._tbl.tblPr.append(parse_xml(f'<w:tblW {nsdecls("w")} w:w="{int(9.0 * 1440)}" w:type="dxa"/>'))
 
-    col_widths = [Inches(1.15)] + [Inches(0.59)] * 15
+    # 1.35 + 15 * 0.51 = 9.00 in (fits standard 1.0" margins on US Letter Landscape)
+    col_widths = [Inches(1.35)] + [Inches(0.51)] * 15
+    for gc, w in zip(tbl._tbl.tblGrid.findall(qn('w:gridCol')), col_widths):
+        gc.set(qn('w:w'), str(int(round(w.inches * 1440))))
+
     B_HEAVY = {'val': 'single', 'sz': 12, 'color': '1F2937'}
     B_MED   = {'val': 'single', 'sz': 6,  'color': '4B5563'}
     B_LIGHT = {'val': 'single', 'sz': 4,  'color': 'D1D5DB'}
@@ -487,8 +493,8 @@ try:
 
         _set_shading(r_top.cells[0], 'E5E9F0')
         _set_shading(r_sub.cells[0], 'F3F5F8')
-        _set_margins(r_top.cells[0], 55, 40, 60, 40)
-        _set_margins(r_sub.cells[0], 35, 45, 60, 40)
+        _set_margins(r_top.cells[0], 42, 32, 45, 30)
+        _set_margins(r_sub.cells[0], 28, 36, 45, 30)
         _fmt_cell(r_top.cells[0], p_label, bold=True, size=8.5, align=WD_ALIGN_PARAGRAPH.LEFT, color=RGBColor(0x11, 0x18, 0x27))
         _fmt_cell(r_sub.cells[0], 'Sampling Interval (cm)', bold=True, italic=True, size=8, align=WD_ALIGN_PARAGRAPH.LEFT, color=RGBColor(0x37, 0x41, 0x51))
         _set_borders(r_top.cells[0], top=B_HEAVY, bottom=B_LIGHT, right=B_GROUP)
@@ -497,17 +503,17 @@ try:
         for gi, (m_name, sub_df) in enumerate(p_dict.items()):
             cs = 1 + gi * 5
             merged = r_top.cells[cs].merge(r_top.cells[cs + 4])
-            merged.width = Inches(0.59 * 5)
+            merged.width = Inches(0.51 * 5)
             _set_shading(merged, 'E5E9F0')
-            _set_margins(merged, 55, 40, 30, 30)
-            _fmt_cell(merged, m_name, bold=True, size=9, color=RGBColor(0x11, 0x18, 0x27))
+            _set_margins(merged, 42, 32, 20, 20)
+            _fmt_cell(merged, m_name, bold=True, size=8.5, color=RGBColor(0x11, 0x18, 0x27))
             _set_borders(merged, top=B_HEAVY, bottom=B_LIGHT, left=B_GROUP, right=(B_GROUP if gi < 2 else B_NONE))
 
             for ii, iv in enumerate(sub_df.columns):
                 cell = r_sub.cells[cs + ii]
                 _set_shading(cell, 'F3F5F8')
-                _set_margins(cell, 35, 45, 20, 20)
-                _fmt_cell(cell, iv, bold=True, size=8.5, color=RGBColor(0x37, 0x41, 0x51))
+                _set_margins(cell, 28, 36, 15, 15)
+                _fmt_cell(cell, iv, bold=True, size=8, color=RGBColor(0x37, 0x41, 0x51))
                 _set_borders(cell, bottom=B_MED, left=(B_GROUP if ii == 0 else B_NONE), right=(B_GROUP if ii == 4 and gi < 2 else B_NONE))
 
         for di, ind in enumerate(panel_a_df.index):
@@ -520,8 +526,8 @@ try:
             c0 = row.cells[0]
             c0.width = col_widths[0]
             if zebra: _set_shading(c0, 'F9FAFB')
-            _set_margins(c0, 32, 55 if is_last else 32, 60, 40)
-            _fmt_cell(c0, ind, bold=True, size=8.5, align=WD_ALIGN_PARAGRAPH.LEFT, color=RGBColor(0x11, 0x18, 0x27))
+            _set_margins(c0, 24, 42 if is_last else 24, 45, 30)
+            _fmt_cell(c0, ind, bold=True, size=8, align=WD_ALIGN_PARAGRAPH.LEFT, color=RGBColor(0x11, 0x18, 0x27))
             _set_borders(c0, bottom=row_bot, right=B_GROUP)
 
             for gi, (_, sub_df) in enumerate(p_dict.items()):
@@ -529,14 +535,14 @@ try:
                     cell = row.cells[1 + gi * 5 + ii]
                     cell.width = col_widths[1 + gi * 5 + ii]
                     if zebra: _set_shading(cell, 'F9FAFB')
-                    _set_margins(cell, 32, 55 if is_last else 32, 20, 20)
+                    _set_margins(cell, 24, 42 if is_last else 24, 15, 15)
                     txt_col = RGBColor(0x9C, 0xA3, 0xAF) if val == '–' else RGBColor(0x1F, 0x29, 0x37)
-                    _fmt_cell(cell, val, bold=str(val).endswith('*'), size=8.5, color=txt_col)
+                    _fmt_cell(cell, val, bold=str(val).endswith('*'), size=8, color=txt_col)
                     _set_borders(cell, bottom=row_bot, left=(B_GROUP if ii == 0 else B_NONE), right=(B_GROUP if ii == 4 and gi < 2 else B_NONE))
 
     # Table footnote
     fn = doc.add_paragraph()
-    fn.paragraph_format.space_before = Pt(5)
+    fn.paragraph_format.space_before = Pt(4)
     fn.paragraph_format.space_after = Pt(0)
     fn.paragraph_format.line_spacing = 1.05
     r_fn = fn.add_run(
@@ -547,12 +553,13 @@ try:
         'from 1.0 based on a one-tailed Mann–Kendall test on residual errors (α = 0.05).'
     )
     r_fn.font.name = 'Calibri'
-    r_fn.font.size = Pt(8.5)
+    r_fn.font.size = Pt(8)
     r_fn.italic = True
     r_fn.font.color.rgb = RGBColor(0x4B, 0x55, 0x63)
 
-    docx_table_path = r'C:\Users\andre\ScatterPlots\Combined_Summary_Table_Stacked.docx'
+    docx_table_path = r'C:\Users\andre\ScatterPlots\Combined_Error_Summary_Table.docx'
     doc.save(docx_table_path)
-    print(f"Formatted Word table saved to {docx_table_path}")
+    print(f"Formatted Word table (standard 1.0\" margins) saved to {docx_table_path}")
 except ImportError:
     print("Note: Install 'python-docx' (pip install python-docx) to auto-export the formatted Word table.")
+    
