@@ -935,8 +935,8 @@ if os.path.exists(rl_csv_path_110) and '110m_NRI' in data_cache_rl:
     master_labels_sub8 = [line.get_label() for line in master_lines_sub8]
     build_master_legend(axes_sub8[0, 1], master_lines_sub8, master_labels_sub8, num_cols=2)
     
-    fig_sub8.suptitle('Cover Subset Convergence Summary: 1m Interval Lines (110m NRI Base)', fontsize=24, fontweight='bold', y=0.98)
-    fig_sub8.tight_layout(rect=[0, 0.03, 1, 0.96], pad=2.5)  
+    fig_sub8.suptitle('Cover Subset Convergence', fontsize=24, fontweight='bold', y=0.98)
+    fig_sub8.tight_layout(rect=[0, 0.03, 1, 0.955], pad=0.6, h_pad=2.5, w_pad=2.5)
 
     subset_img_path8 = os.path.join(out_folder, '110m_NRI_RandomLines_Subset_Summary.svg')
     plt.savefig(subset_img_path8, format='svg', dpi=300)
@@ -1213,9 +1213,9 @@ if '110m_NRI' in data_cache and '110m_NRI' in data_cache_rl:
 
     fig_cmp.suptitle(
         'Landscape-Average Convergence:\nRandomized Transects vs. Random Points (and Randomized CGF Transects)',
-        fontsize=19, fontweight='bold', y=0.985
+        fontsize=21, fontweight='bold', y=0.985
     )
-    fig_cmp.tight_layout(rect=[0, 0.01, 1, 0.94], pad=0.6, h_pad=2.0, w_pad=2.0)
+    fig_cmp.tight_layout(rect=[0, 0.01, 1, 0.96], pad=0.4, h_pad=2.0, w_pad=2.0)
 
     cmp_img_path = os.path.join(out_folder, '110m_Circular_Transects_vs_Points_CompactCGF.svg')
     plt.savefig(cmp_img_path, format='svg', dpi=300)
