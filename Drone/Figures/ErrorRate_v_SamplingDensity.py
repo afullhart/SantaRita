@@ -3,6 +3,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import os
 from scipy.optimize import curve_fit
+from itertools import permutations
 
 # --- DIRECTORIES & SETUP ---
 data_folder = r'C:\Users\andre\ScatterPlots'
@@ -31,6 +32,12 @@ gap_cats = {
 gap_keys = list(gap_cats.keys())
 gap_coords = [(2, 1), (3, 0), (3, 1), (4, 0), (4, 1)]
 
+# --- TARGET MARGINAL-RETURN SLOPES (|dy/dx|) ---
+TARGET_SLOPE_COVER = 0.01      # 1 pp per 100 points (0.01 pp/pt)
+TARGET_SLOPE_MF    = 0.00001   # 1 mm (0.001 m) per 100 points (1e-5 m/pt)
+TARGET_SLOPE_CGF   = 0.01      # 1 pp per 100 m transect (0.01 pp/m)
+TARGET_SLOPE_LEGEND_LABEL = 'Target Slope: 1 pp / 100 pts\n(MF: 1 mm / 100 pts; CGF: 1 pp / 100 m)'
+
 
 # --- METRIC, POWER LAW, & EQUATION HELPERS ---
 def calc_mre(sampled_series, exact_series):
@@ -49,6 +56,18 @@ def format_c_term(c_val):
     if c_rounded < 0:
         return f"- {abs(c_rounded):.2f}"
     return f"+ {abs(c_rounded):.2f}"
+
+def calc_target_slope_point(a, b, c_param, target_slope, x_min, x_max):
+    """Analytically solves |dy/dx| = target_slope for y = a * x^(-b) + c.
+    Returns (x_star, y_star) if a valid point lies within [x_min, x_max], else None.
+    """
+    if target_slope is None or target_slope <= 0 or a <= 0 or b <= 0:
+        return None
+    x_star = np.power((a * b) / target_slope, 1.0 / (b + 1.0))
+    if x_min <= x_star <= x_max:
+        y_star = power_law(x_star, a, b, c_param)
+        return float(x_star), float(y_star)
+    return None
 
 
 # --- HELPER FUNCTION FOR STANDARD PLOTTING ---
@@ -186,7 +205,7 @@ def plot_error_convergence(ax, x_vals, mae_errs, rel_errs, title, x_label, y_lab
 
 
 # --- HELPER FUNCTION FOR SUBSET PLOTTING ---
-def plot_subset_convergence(ax, x_vals, mae_dict, title, x_label, y_label):
+def plot_subset_convergence(ax, x_vals, mae_dict, title, x_label, y_label, target_slope=None):
     colors = ['tab:blue', 'tab:orange', 'tab:green']
     styles = ['-', '--', '-.']
     
@@ -197,6 +216,7 @@ def plot_subset_convergence(ax, x_vals, mae_dict, title, x_label, y_label):
     ax.tick_params(axis='x', labelsize=14)
     
     eq_texts, all_lines = [], []
+    slope_markers = []
     x_arr = np.array(x_vals, dtype=float)
     
     y_min_zoom = np.inf
@@ -235,6 +255,11 @@ def plot_subset_convergence(ax, x_vals, mae_dict, title, x_label, y_label):
                 
                 l = ax.plot(x_smooth, y_smooth, linestyle=ls, color=c, linewidth=2, label=f'Fit: {subset_name}')
                 all_lines.extend(l)
+
+                pt_star = calc_target_slope_point(a, b, c_param, target_slope, np.min(x_fit), np.max(x_fit))
+                if pt_star is not None:
+                    x_star, y_star = pt_star
+                    slope_markers.append((subset_name, x_star, y_star, c))
                 
                 y_pred = power_law(x_fit, a, b, c_param)
                 ss_res = np.sum((y_fit - y_pred) ** 2)
@@ -261,15 +286,81 @@ def plot_subset_convergence(ax, x_vals, mae_dict, title, x_label, y_label):
     ax.grid(True, which="major", ls="--", alpha=0.5)
     
     if y_min_zoom != np.inf and y_max_zoom != -np.inf:
-        y_margin = (y_max_zoom - y_min_zoom) * 0.1
-        if y_margin == 0:
-            y_margin = y_max_zoom * 0.1 
-        ax.set_ylim(max(0, y_min_zoom - y_margin), y_max_zoom + y_margin)
+        y_span = y_max_zoom - y_min_zoom
+        if y_span == 0:
+            y_span = y_max_zoom
+        y_top_pad = y_span * (0.16 if target_slope is not None else 0.10)
+        y_bot_pad = y_span * 0.10
+        ax.set_ylim(max(0, y_min_zoom - y_bot_pad), y_max_zoom + y_top_pad)
+
+    # Plot target-slope diamond markers, vertical drop-lines, and non-overlapping labels
+    if slope_markers:
+        x_lo, x_hi = ax.get_xlim()
+        y_lo, y_hi = ax.get_ylim()
+        log_lo, log_hi = np.log10(x_lo), np.log10(x_hi)
+
+        marker_items = []
+        for subset_name, x_star, y_star, c in slope_markers:
+            ax.vlines(x_star, max(0, y_lo), y_star, colors=c, linestyles=':', linewidth=1.2, alpha=0.65, zorder=4)
+            ax.plot(
+                x_star, y_star, marker='D', markersize=7.8,
+                markerfacecolor='white', markeredgecolor=c, markeredgewidth=2.0,
+                linestyle='', zorder=6
+            )
+            fx = (np.log10(x_star) - log_lo) / (log_hi - log_lo)
+            fy = (y_star - y_lo) / (y_hi - y_lo)
+            marker_items.append((subset_name, x_star, y_star, c, fx, fy))
+            print(f"  [Cover Subset | {title} | {subset_name}] x* = {x_star:.1f}, y(x*) = {y_star:.4f}")
+
+        # Fan labels horizontally in the open corridor below the equation box
+        marker_items.sort(key=lambda item: (item[4], item[5]))
+        min_dx = 0.095
+        y_ceil = 0.41
+
+        slot_xs = [item[4] + 0.02 for item in marker_items]
+        for idx in range(1, len(slot_xs)):
+            if slot_xs[idx] < slot_xs[idx - 1] + min_dx:
+                slot_xs[idx] = slot_xs[idx - 1] + min_dx
+        if slot_xs[-1] > 0.90:
+            shift = slot_xs[-1] - 0.90
+            slot_xs = [sx - shift for sx in slot_xs]
+
+        slot_ys = [min(max(item[5] + 0.11, 0.22), y_ceil) for item in marker_items]
+        if len(marker_items) > 1 and (marker_items[-1][4] - marker_items[0][4]) < 0.12:
+            common_ty = min(max(item[5] for item in marker_items) + 0.11, y_ceil)
+            slot_ys = [common_ty] * len(marker_items)
+
+        slots = list(zip(slot_xs, slot_ys))
+
+        # Assign markers to slots minimizing total visual leader-line length (crossing-free)
+        aspect_x = 2.6
+        best_perm = min(
+            permutations(range(len(slots))),
+            key=lambda p: sum(
+                np.hypot((slots[p[i]][0] - marker_items[i][4]) * aspect_x,
+                         slots[p[i]][1] - marker_items[i][5])
+                for i in range(len(marker_items))
+            )
+        )
+
+        for i, item in enumerate(marker_items):
+            subset_name, x_star, y_star, c, fx, fy = item
+            tx, ty = slots[best_perm[i]]
+            ax.annotate(
+                f'{int(round(x_star))}',
+                xy=(x_star, y_star), xycoords='data',
+                xytext=(tx, ty), textcoords='axes fraction',
+                fontsize=11, fontweight='bold', color=c,
+                ha='center', va='bottom',
+                bbox=dict(boxstyle='round,pad=0.12', facecolor='white', edgecolor='none', alpha=0.85),
+                arrowprops=dict(arrowstyle='-', color=c, lw=1.0, alpha=0.8),
+                zorder=7
+            )
     
     display_text = '\n'.join(eq_texts)
-    ax.text(0.95, 0.95, display_text, transform=ax.transAxes, fontsize=14,
+    ax.text(0.98, 0.96, display_text, transform=ax.transAxes, fontsize=13,
             verticalalignment='top', horizontalalignment='right',
-            bbox=dict(boxstyle='round', facecolor='white', alpha=0.8, edgecolor='gray'))
+            bbox=dict(boxstyle='round,pad=0.25', facecolor='white', alpha=0.85, edgecolor='gray'))
             
     return all_lines
 
@@ -913,28 +1004,57 @@ if os.path.exists(rl_csv_path_110) and '110m_NRI' in data_cache_rl:
     fig_sub8, axes_sub8 = plt.subplots(nrows=5, ncols=2, figsize=(18, 18))
     master_lines_sub8 = []
     
-    l = plot_subset_convergence(axes_sub8[0, 0], c_points_rl, bgr_mae_dict, 'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    l = plot_subset_convergence(axes_sub8[0, 0], c_points_rl, bgr_mae_dict, 'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_COVER)
     master_lines_sub8.extend(l)
     
-    l = plot_subset_convergence(axes_sub8[1, 0], c_points_rl, herb_mae_dict, 'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    l = plot_subset_convergence(axes_sub8[1, 0], c_points_rl, herb_mae_dict, 'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_COVER)
     master_lines_sub8.extend(l)
     
-    l = plot_subset_convergence(axes_sub8[1, 1], c_points_rl, woody_mae_dict, 'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    l = plot_subset_convergence(axes_sub8[1, 1], c_points_rl, woody_mae_dict, 'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_COVER)
     master_lines_sub8.extend(l)
     
-    l = plot_subset_convergence(axes_sub8[2, 0], c_points_rl, fetch_mae_dict, 'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)')
+    l = plot_subset_convergence(axes_sub8[2, 0], c_points_rl, fetch_mae_dict, 'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)', target_slope=TARGET_SLOPE_MF)
     master_lines_sub8.extend(l)
     
     for i, cat in enumerate(gap_keys):
         r, c = gap_coords[i]
         cat_title = gap_cats[cat]
         gap_mae_dict = compute_mae_dict(bgr_masks, f'{cat}_L_', f'{cat}_Exact', c_lines_rl)
-        l = plot_subset_convergence(axes_sub8[r, c], c_lines_rl, gap_mae_dict, cat_title, 'Virtual Transect Length in Meters (Log Scale)', 'Absolute Error (pp)')
+        l = plot_subset_convergence(axes_sub8[r, c], c_lines_rl, gap_mae_dict, cat_title, 'Virtual Transect Length in Meters (Log Scale)', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_CGF)
         master_lines_sub8.extend(l)
 
-    master_labels_sub8 = [line.get_label() for line in master_lines_sub8]
-    build_master_legend(axes_sub8[0, 1], master_lines_sub8, master_labels_sub8, num_cols=2)
-    
+    # Deduplicate subset fit legend entries
+    sub8_handles_dict = {}
+    for line in master_lines_sub8:
+        lbl = line.get_label()
+        if lbl not in sub8_handles_dict:
+            sub8_handles_dict[lbl] = line
+
+    # Two stacked legend boxes in panel (0, 1) with clean vertical gap
+    leg_ax_sub8 = axes_sub8[0, 1]
+    leg_ax_sub8.axis('off')
+
+    leg_sub8_main = leg_ax_sub8.legend(
+        sub8_handles_dict.values(), sub8_handles_dict.keys(),
+        loc='upper center', bbox_to_anchor=(0.5, 1.12),
+        ncol=3, fontsize=13, frameon=True, borderpad=0.55,
+        labelspacing=0.35, columnspacing=1.0, handletextpad=0.5,
+        title="Metric Legend", title_fontsize=16
+    )
+    leg_ax_sub8.add_artist(leg_sub8_main)
+
+    h_diamond_sub8, = leg_ax_sub8.plot(
+        [], [], marker='D', markersize=9,
+        markerfacecolor='white', markeredgecolor='black', markeredgewidth=1.8,
+        linestyle='', label=TARGET_SLOPE_LEGEND_LABEL
+    )
+    leg_sub8_slope = leg_ax_sub8.legend(
+        [h_diamond_sub8], [TARGET_SLOPE_LEGEND_LABEL],
+        loc='lower center', bbox_to_anchor=(0.5, -0.30),
+        ncol=1, fontsize=13.5, frameon=True, borderpad=0.55
+    )
+    leg_ax_sub8.add_artist(leg_sub8_slope)
+
     fig_sub8.suptitle('Cover Subset Convergence', fontsize=24, fontweight='bold', y=0.98)
     fig_sub8.tight_layout(rect=[0, 0.03, 1, 0.955], pad=0.6, h_pad=2.5, w_pad=2.5)
 
@@ -947,7 +1067,7 @@ if os.path.exists(rl_csv_path_110) and '110m_NRI' in data_cache_rl:
 # =========================================================================================
 # --- GENERATE COMPACT 3x2 FIGURE: 110M TRANSECTS VS. POINTS + COMBINED CGF SUBPLOT ---
 # =========================================================================================
-def plot_110m_tp_compact_panel(ax, x_lines, y_lines, x_pts, y_pts, title, x_label, y_label):
+def plot_110m_tp_compact_panel(ax, x_lines, y_lines, x_pts, y_pts, title, x_label, y_label, target_slope=None):
     """Plots 110 m landscape-scale empirical MAE datapoints and power-law fits for
     1 m randomized transects vs. spatially random points."""
     ax.set_title(title, fontsize=18, fontweight='bold')
@@ -959,6 +1079,7 @@ def plot_110m_tp_compact_panel(ax, x_lines, y_lines, x_pts, y_pts, title, x_labe
     y_min_zoom, y_max_zoom = np.inf, -np.inf
     legend_handles, legend_labels = [], []
     eq_texts = []
+    slope_markers = []
 
     series_specs = [
         (x_lines, y_lines, 'Transects', 'Randomized Transects (1 m Interval)', 'tab:blue', '-',  's'),
@@ -1003,6 +1124,11 @@ def plot_110m_tp_compact_panel(ax, x_lines, y_lines, x_pts, y_pts, title, x_labe
 
                 ax.plot(x_smooth, y_smooth, linestyle=ls, color=color, linewidth=2.2)
 
+                pt_star = calc_target_slope_point(a, b, c_param, target_slope, np.min(x_fit), np.max(x_fit))
+                if pt_star is not None:
+                    x_star, y_star = pt_star
+                    slope_markers.append((short_lbl, x_star, y_star, color))
+
                 # Combined marker + line legend handle
                 h_leg, = ax.plot(
                     [], [], linestyle=ls, marker=marker, markersize=6.5,
@@ -1043,6 +1169,31 @@ def plot_110m_tp_compact_panel(ax, x_lines, y_lines, x_pts, y_pts, title, x_labe
             y_range = y_max_zoom
         ax.set_ylim(max(0, y_min_zoom - y_range * 0.08), y_max_zoom + y_range * 0.16)
 
+    # Plot target-slope diamond markers, vertical drop-lines, and labels
+    if slope_markers:
+        y_lo, _ = ax.get_ylim()
+        for short_lbl, x_star, y_star, _ in slope_markers:
+            ax.vlines(x_star, max(0, y_lo), y_star, colors='black', linestyles=':', linewidth=1.2, alpha=0.65, zorder=4)
+            ax.plot(
+                x_star, y_star, marker='D', markersize=8.5,
+                markerfacecolor='white', markeredgecolor='black', markeredgewidth=1.8,
+                linestyle='', zorder=6
+            )
+            print(f"  [Landscape-Average | {title} | {short_lbl}] x* = {x_star:.1f}, y(x*) = {y_star:.4f}")
+            if short_lbl == 'Transects':
+                offset_xy, ha, va = (7, 6), 'left', 'bottom'
+            else:
+                offset_xy, ha, va = (-8, 0), 'right', 'center'
+            ax.annotate(
+                f'{int(round(x_star))}',
+                xy=(x_star, y_star), xycoords='data',
+                xytext=offset_xy, textcoords='offset points',
+                fontsize=12.5, fontweight='bold', color='black',
+                ha=ha, va=va,
+                bbox=dict(boxstyle='round,pad=0.12', facecolor='white', edgecolor='none', alpha=0.75),
+                zorder=7
+            )
+
     ax.text(
         0.97, 0.95, '\n'.join(eq_texts), transform=ax.transAxes, fontsize=16.5,
         verticalalignment='top', horizontalalignment='right',
@@ -1051,7 +1202,7 @@ def plot_110m_tp_compact_panel(ax, x_lines, y_lines, x_pts, y_pts, title, x_labe
     return legend_handles, legend_labels
 
 
-def plot_110m_cgf_combined_panel(ax, x_lines, gap_data, gap_keys_list):
+def plot_110m_cgf_combined_panel(ax, x_lines, gap_data, gap_keys_list, target_slope=None):
     """Plots all five 110 m CGF gap-length bins (empirical MAE datapoints + power-law fits)
     inside a single subplot."""
     ax.set_title('Canopy Gap Fractions (All Gap Bins)', fontsize=18, fontweight='bold')
@@ -1073,6 +1224,7 @@ def plot_110m_cgf_combined_panel(ax, x_lines, gap_data, gap_keys_list):
     y_min_zoom, y_max_zoom = np.inf, -np.inf
     cgf_handles, cgf_labels = [], []
     eq_texts = []
+    slope_markers = []
 
     for cat in gap_keys_list:
         short_lbl, math_lbl, color, ls, marker = cgf_styles[cat]
@@ -1108,6 +1260,11 @@ def plot_110m_cgf_combined_panel(ax, x_lines, gap_data, gap_keys_list):
                 y_max_zoom = max(y_max_zoom, np.max(y_smooth))
 
                 ax.plot(x_smooth, y_smooth, linestyle=ls, color=color, linewidth=2.0)
+
+                pt_star = calc_target_slope_point(a, b, c_param, target_slope, np.min(x_fit), np.max(x_fit))
+                if pt_star is not None:
+                    x_star, y_star = pt_star
+                    slope_markers.append((short_lbl, x_star, y_star, color))
 
                 # Combined marker + line legend handle
                 h_leg, = ax.plot(
@@ -1147,6 +1304,36 @@ def plot_110m_cgf_combined_panel(ax, x_lines, gap_data, gap_keys_list):
         y_range = y_max_zoom - y_min_zoom
         ax.set_ylim(max(0, y_min_zoom - y_range * 0.08), y_max_zoom + y_range * 0.68)
 
+    # Plot target-slope diamond markers, drop-lines, and compact range bracket
+    if slope_markers:
+        y_lo, y_hi = ax.get_ylim()
+        for short_lbl, x_star, y_star, _ in slope_markers:
+            ax.vlines(x_star, max(0, y_lo), y_star, colors='black', linestyles=':', linewidth=1.0, alpha=0.5, zorder=4)
+            ax.plot(
+                x_star, y_star, marker='D', markersize=8.0,
+                markerfacecolor='white', markeredgecolor='black', markeredgewidth=1.7,
+                linestyle='', zorder=6
+            )
+            print(f"  [Landscape-Average | CGF {short_lbl}] x* = {x_star:.1f} m, y(x*) = {y_star:.4f}")
+
+        min_x = min(m[1] for m in slope_markers)
+        max_x = max(m[1] for m in slope_markers)
+        max_y = max(m[2] for m in slope_markers)
+        y_span = y_hi - y_lo
+        y_brk = max_y + y_span * 0.065
+        tick_h = y_span * 0.02
+
+        ax.plot([min_x, min_x, max_x, max_x], [y_brk - tick_h, y_brk, y_brk, y_brk - tick_h],
+                color='dimgray', linewidth=1.1, zorder=5)
+        ax.text(
+            np.sqrt(min_x * max_x), y_brk + y_span * 0.015,
+            f'{int(round(min_x))}–{int(round(max_x))} m',
+            fontsize=12.5, fontweight='bold', color='black',
+            ha='center', va='bottom',
+            bbox=dict(boxstyle='round,pad=0.12', facecolor='white', edgecolor='none', alpha=0.8),
+            zorder=7
+        )
+
     ax.text(
         0.97, 0.96, '\n'.join(eq_texts), transform=ax.transAxes, fontsize=14.5,
         verticalalignment='top', horizontalalignment='right',
@@ -1164,25 +1351,27 @@ if '110m_NRI' in data_cache and '110m_NRI' in data_cache_rl:
     tp_handles_cmp, tp_labels_cmp = [], []
 
     compact_point_panels = [
-        ((0, 0), 'bgr_mae',   'Bare Ground Percentage', 'Absolute Error (pp)'),
-        ((0, 1), 'herb_mae',  'Herb Cover Percentage',  'Absolute Error (pp)'),
-        ((1, 0), 'woody_mae', 'Woody Cover Percentage', 'Absolute Error (pp)'),
-        ((1, 1), 'fetch_mae', 'Mean Fetch',             'Absolute Error (m)'),
+        ((0, 0), 'bgr_mae',   'Bare Ground Percentage', 'Absolute Error (pp)', TARGET_SLOPE_COVER),
+        ((0, 1), 'herb_mae',  'Herb Cover Percentage',  'Absolute Error (pp)', TARGET_SLOPE_COVER),
+        ((1, 0), 'woody_mae', 'Woody Cover Percentage', 'Absolute Error (pp)', TARGET_SLOPE_COVER),
+        ((1, 1), 'fetch_mae', 'Mean Fetch',             'Absolute Error (m)',  TARGET_SLOPE_MF),
     ]
 
-    for (r, c), key, title, y_lbl in compact_point_panels:
+    for (r, c), key, title, y_lbl, t_slope in compact_point_panels:
         h, lbl = plot_110m_tp_compact_panel(
             axes_cmp[r, c],
             c_rl_110_cmp['points'], c_rl_110_cmp[key],
             c_pts_110_cmp['points'], c_pts_110_cmp[key],
-            title, 'Number of Sampled Points (Log Scale)', y_lbl
+            title, 'Number of Sampled Points (Log Scale)', y_lbl,
+            target_slope=t_slope
         )
         tp_handles_cmp.extend(h)
         tp_labels_cmp.extend(lbl)
 
     # Combined Canopy Gap Fraction subplot at bottom-left
     cgf_handles_cmp, cgf_labels_cmp = plot_110m_cgf_combined_panel(
-        axes_cmp[2, 0], c_rl_110_cmp['lines'], c_rl_110_cmp['gap_data'], gap_keys
+        axes_cmp[2, 0], c_rl_110_cmp['lines'], c_rl_110_cmp['gap_data'], gap_keys,
+        target_slope=TARGET_SLOPE_CGF
     )
 
     # Deduplicate Cover & Mean Fetch legend entries
@@ -1191,25 +1380,37 @@ if '110m_NRI' in data_cache and '110m_NRI' in data_cache_rl:
         if l not in tp_dict_cmp:
             tp_dict_cmp[l] = h
 
-    # Two stacked legend boxes with clean vertical separation in bottom-right panel (2, 1)
+    # Three stacked legend boxes in bottom-right panel (2, 1)
     leg_ax_cmp = axes_cmp[2, 1]
     leg_ax_cmp.axis('off')
 
     leg_tp = leg_ax_cmp.legend(
         tp_dict_cmp.values(), tp_dict_cmp.keys(),
-        loc='upper center', bbox_to_anchor=(0.5, 1.06),
-        ncol=1, fontsize=17, frameon=True, borderpad=0.75,
-        title='Cover & Mean Fetch', title_fontsize=18.5
+        loc='upper center', bbox_to_anchor=(0.5, 1.10),
+        ncol=1, fontsize=15.5, frameon=True, borderpad=0.55,
+        title='Cover & Mean Fetch', title_fontsize=17
     )
     leg_ax_cmp.add_artist(leg_tp)
 
     leg_cgf = leg_ax_cmp.legend(
         cgf_handles_cmp, cgf_labels_cmp,
-        loc='lower center', bbox_to_anchor=(0.5, -0.06),
-        ncol=2, fontsize=16.5, frameon=True, borderpad=0.75,
-        title='Canopy Gap Fractions (5 cm Interval)', title_fontsize=18.5
+        loc='center', bbox_to_anchor=(0.5, 0.43),
+        ncol=2, fontsize=15, frameon=True, borderpad=0.55,
+        title='Canopy Gap Fractions (5 cm Interval)', title_fontsize=17
     )
     leg_ax_cmp.add_artist(leg_cgf)
+
+    h_diamond_cmp, = leg_ax_cmp.plot(
+        [], [], marker='D', markersize=9,
+        markerfacecolor='white', markeredgecolor='black', markeredgewidth=1.8,
+        linestyle='', label=TARGET_SLOPE_LEGEND_LABEL
+    )
+    leg_slope = leg_ax_cmp.legend(
+        [h_diamond_cmp], [TARGET_SLOPE_LEGEND_LABEL],
+        loc='lower center', bbox_to_anchor=(0.5, -0.15),
+        ncol=1, fontsize=14.5, frameon=True, borderpad=0.55
+    )
+    leg_ax_cmp.add_artist(leg_slope)
 
     fig_cmp.suptitle(
         'Landscape-Average Convergence:\nRandomized Transects vs. Random Points (and Randomized CGF Transects)',
