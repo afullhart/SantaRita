@@ -1,6 +1,7 @@
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.offsetbox import AnchoredOffsetbox, TextArea, HPacker, VPacker
 import os
 from scipy.optimize import curve_fit
 from itertools import permutations
@@ -68,6 +69,32 @@ def calc_target_slope_point(a, b, c_param, target_slope, x_min, x_max):
         y_star = power_law(x_star, a, b, c_param)
         return float(x_star), float(y_star)
     return None
+
+def add_colored_eq_box(ax, eq_rows, fontsize=13, anchor=(0.98, 0.96), alpha=0.85, pad=0.30, h_sep=4, v_sep=3):
+    """Draws a rounded equation box with curve-colored bold labels and black equations."""
+    packed_rows = []
+    for lbl_text, lbl_color, eq_rhs in eq_rows:
+        lbl_area = TextArea(f'{lbl_text}:', textprops=dict(color=lbl_color, fontsize=fontsize, fontweight='bold'))
+        eq_area = TextArea(eq_rhs, textprops=dict(color='black', fontsize=fontsize))
+        packed_rows.append(HPacker(children=[lbl_area, eq_area], align='baseline', pad=0, sep=h_sep))
+
+    vbox = VPacker(children=packed_rows, align='right', pad=0, sep=v_sep)
+    eq_box = AnchoredOffsetbox(
+        loc='upper right',
+        child=vbox,
+        pad=pad,
+        frameon=True,
+        bbox_to_anchor=anchor,
+        bbox_transform=ax.transAxes,
+        borderpad=0.0,
+    )
+    eq_box.patch.set_boxstyle('round,pad=0.25')
+    eq_box.patch.set_facecolor('white')
+    eq_box.patch.set_alpha(alpha)
+    eq_box.patch.set_edgecolor('gray')
+    eq_box.set_zorder(8)
+    ax.add_artist(eq_box)
+    return eq_box
 
 
 # --- HELPER FUNCTION FOR STANDARD PLOTTING ---
@@ -150,7 +177,7 @@ def plot_error_convergence(ax, x_vals, mae_errs, rel_errs, title, x_label, y_lab
                         l_extra += ax.plot(ex_smooth, ey_smooth, 
                                          linestyle=extra_styles.get(scale_key, '-'), 
                                          color=extra_colors.get(scale_key, 'gray'), 
-                                         linewidth=2, label=f'Fit: {lbl}')
+                                         linewidth=2, label=f'{lbl}')
 
             if combined_fits is not None:
                 eq_10 = combined_fits['10m_Grid'].get(title, "N/A")
@@ -215,7 +242,7 @@ def plot_subset_convergence(ax, x_vals, mae_dict, title, x_label, y_label, targe
     ax.tick_params(axis='y', labelsize=14, labelcolor='black')
     ax.tick_params(axis='x', labelsize=14)
     
-    eq_texts, all_lines = [], []
+    eq_rows, all_lines = [], []
     slope_markers = []
     x_arr = np.array(x_vals, dtype=float)
     
@@ -241,8 +268,6 @@ def plot_subset_convergence(ax, x_vals, mae_dict, title, x_label, y_label, targe
             y_min_zoom = min(y_min_zoom, np.min(y_fit))
             y_max_zoom = max(y_max_zoom, np.max(y_fit))
         
-        safe_name = subset_name.replace('%', r'\%')
-        
         if len(x_fit) >= 3:
             try:
                 p0 = [np.max(y_fit), 0.5, np.min(y_fit)]
@@ -253,7 +278,7 @@ def plot_subset_convergence(ax, x_vals, mae_dict, title, x_label, y_label, targe
                 x_smooth = np.geomspace(np.min(x_fit), np.max(x_fit), 200)
                 y_smooth = power_law(x_smooth, a, b, c_param)
                 
-                l = ax.plot(x_smooth, y_smooth, linestyle=ls, color=c, linewidth=2, label=f'Fit: {subset_name}')
+                l = ax.plot(x_smooth, y_smooth, linestyle=ls, color=c, linewidth=2, label=f'{subset_name}')
                 all_lines.extend(l)
 
                 pt_star = calc_target_slope_point(a, b, c_param, target_slope, np.min(x_fit), np.max(x_fit))
@@ -268,11 +293,12 @@ def plot_subset_convergence(ax, x_vals, mae_dict, title, x_label, y_label, targe
                 
                 r2_str = ">0.999" if r2 > 0.999 else f"{r2:.3f}"
                 c_str = format_c_term(c_param)
-                eq_texts.append(fr'$\bf{{{safe_name}:}}$ $y = {a:.2f}x^{{-{b:.2f}}} {c_str} \ (R^2 = {r2_str})$')
+                eq_rhs = fr'$y = {a:.2f}x^{{-{b:.2f}}} {c_str} \ (R^2 = {r2_str})$'
+                eq_rows.append((subset_name, c, eq_rhs))
             except Exception as e:
-                eq_texts.append(fr'$\bf{{{safe_name}:}}$ Fit Failed')
+                eq_rows.append((subset_name, c, 'Fit Failed'))
         else:
-            eq_texts.append(fr'$\bf{{{safe_name}:}}$ Not enough data')
+            eq_rows.append((subset_name, c, 'Not enough data'))
 
     ax.set_xscale('log')
     
@@ -356,11 +382,8 @@ def plot_subset_convergence(ax, x_vals, mae_dict, title, x_label, y_label, targe
                 arrowprops=dict(arrowstyle='-', color=c, lw=1.0, alpha=0.8),
                 zorder=7
             )
-    
-    display_text = '\n'.join(eq_texts)
-    ax.text(0.98, 0.96, display_text, transform=ax.transAxes, fontsize=13,
-            verticalalignment='top', horizontalalignment='right',
-            bbox=dict(boxstyle='round,pad=0.25', facecolor='white', alpha=0.85, edgecolor='gray'))
+
+    add_colored_eq_box(ax, eq_rows, fontsize=13, anchor=(0.98, 0.96), alpha=0.85)
             
     return all_lines
 
@@ -632,8 +655,8 @@ if '110m_NRI' in data_cache:
     df_110 = pd.read_csv(os.path.join(data_folder, csv_files['110m_NRI']))
     
     bgr_masks = {
-        '0-17.5% BGR': df_110['BGR_Exact'] <= 17.5,
-        '17.5-35% BGR': (df_110['BGR_Exact'] > 17.5) & (df_110['BGR_Exact'] <= 35.0),
+        '<17.5% BGR': df_110['BGR_Exact'] < 17.5,
+        '17.5-35% BGR': (df_110['BGR_Exact'] >= 17.5) & (df_110['BGR_Exact'] <= 35.0),
         '>35% BGR': df_110['BGR_Exact'] > 35.0
     }
     
@@ -962,8 +985,8 @@ if os.path.exists(rl_csv_path_110) and '110m_NRI' in data_cache_rl:
     df_110_rl = pd.read_csv(rl_csv_path_110)
     
     bgr_masks = {
-        '0-17.5% BGR': df_110_rl['BGR_Exact'] <= 17.5,
-        '17.5-35% BGR': (df_110_rl['BGR_Exact'] > 17.5) & (df_110_rl['BGR_Exact'] <= 35.0),
+        '<17.5% BGR': df_110_rl['BGR_Exact'] < 17.5,
+        '17.5-35% BGR': (df_110_rl['BGR_Exact'] >= 17.5) & (df_110_rl['BGR_Exact'] <= 35.0),
         '>35% BGR': df_110_rl['BGR_Exact'] > 35.0
     }
     
@@ -1055,7 +1078,7 @@ if os.path.exists(rl_csv_path_110) and '110m_NRI' in data_cache_rl:
     )
     leg_ax_sub8.add_artist(leg_sub8_slope)
 
-    fig_sub8.suptitle('Cover Subset Convergence', fontsize=24, fontweight='bold', y=0.98)
+    fig_sub8.suptitle('Cover Subset Error Convergence', fontsize=24, fontweight='bold', y=0.98)
     fig_sub8.tight_layout(rect=[0, 0.03, 1, 0.955], pad=0.6, h_pad=2.5, w_pad=2.5)
 
     subset_img_path8 = os.path.join(out_folder, '110m_NRI_RandomLines_Subset_Summary.svg')
@@ -1078,7 +1101,7 @@ def plot_110m_tp_compact_panel(ax, x_lines, y_lines, x_pts, y_pts, title, x_labe
 
     y_min_zoom, y_max_zoom = np.inf, -np.inf
     legend_handles, legend_labels = [], []
-    eq_texts = []
+    eq_rows = []
     slope_markers = []
 
     series_specs = [
@@ -1144,12 +1167,13 @@ def plot_110m_tp_compact_panel(ax, x_lines, y_lines, x_pts, y_pts, title, x_labe
 
                 r2_str = ">0.999" if r2 > 0.999 else f"{r2:.3f}"
                 c_str = format_c_term(c_param)
-                eq_texts.append(fr'$\bf{{{short_lbl}:}}$ $y = {a:.2f}x^{{-{b:.2f}}} {c_str} \ (R^2 = {r2_str})$')
+                eq_rhs = fr'$y = {a:.2f}x^{{-{b:.2f}}} {c_str} \ (R^2 = {r2_str})$'
+                eq_rows.append((short_lbl, color, eq_rhs))
             except Exception as e:
                 print(f"Warning: Could not fit {short_lbl} curve for {title} - {e}")
-                eq_texts.append(fr'$\bf{{{short_lbl}:}}$ Fit Failed')
+                eq_rows.append((short_lbl, color, 'Fit Failed'))
         else:
-            eq_texts.append(fr'$\bf{{{short_lbl}:}}$ Not enough data')
+            eq_rows.append((short_lbl, color, 'Not enough data'))
 
     ax.set_xscale('log')
     filtered_x_vals = sorted([x for x in all_x_combined if x >= 5])
@@ -1194,11 +1218,7 @@ def plot_110m_tp_compact_panel(ax, x_lines, y_lines, x_pts, y_pts, title, x_labe
                 zorder=7
             )
 
-    ax.text(
-        0.97, 0.95, '\n'.join(eq_texts), transform=ax.transAxes, fontsize=16.5,
-        verticalalignment='top', horizontalalignment='right',
-        bbox=dict(boxstyle='round', facecolor='white', alpha=0.85, edgecolor='gray')
-    )
+    add_colored_eq_box(ax, eq_rows, fontsize=16.5, anchor=(0.97, 0.95), alpha=0.85)
     return legend_handles, legend_labels
 
 
@@ -1213,21 +1233,21 @@ def plot_110m_cgf_combined_panel(ax, x_lines, gap_data, gap_keys_list, target_sl
 
     # Color progression matched to Figures 3 & 8 across increasing gap sizes
     cgf_styles = {
-        'Gap_0_24':    ('0-24 cm',    r'0\mathrm{-}24\ cm',    '#4c78a8', '-',               'o'),
-        'Gap_25_50':   ('25-50 cm',   r'25\mathrm{-}50\ cm',   '#5f9ea0', '--',              's'),
-        'Gap_51_100':  ('51-100 cm',  r'51\mathrm{-}100\ cm',  '#3cb371', '-.',              '^'),
-        'Gap_101_200': ('101-200 cm', r'101\mathrm{-}200\ cm', '#ff8c00', ':',               'D'),
-        'Gap_gt_200':  ('>200 cm',    r'>200\ cm',             '#b22222', (0, (5, 2, 1, 2)), 'v'),
+        'Gap_0_24':    ('0-24 cm',    '#4c78a8', '-',               'o'),
+        'Gap_25_50':   ('25-50 cm',   '#5f9ea0', '--',              's'),
+        'Gap_51_100':  ('51-100 cm',  '#3cb371', '-.',              '^'),
+        'Gap_101_200': ('101-200 cm', '#ff8c00', ':',               'D'),
+        'Gap_gt_200':  ('>200 cm',    '#b22222', (0, (5, 2, 1, 2)), 'v'),
     }
 
     x_arr = np.array(x_lines, dtype=float)
     y_min_zoom, y_max_zoom = np.inf, -np.inf
     cgf_handles, cgf_labels = [], []
-    eq_texts = []
+    eq_rows = []
     slope_markers = []
 
     for cat in gap_keys_list:
-        short_lbl, math_lbl, color, ls, marker = cgf_styles[cat]
+        short_lbl, color, ls, marker = cgf_styles[cat]
         y_arr = np.array(gap_data[cat]['mae'], dtype=float)
         valid_mask = ~np.isnan(y_arr) & ~np.isnan(x_arr)
         x_valid = x_arr[valid_mask]
@@ -1281,12 +1301,13 @@ def plot_110m_cgf_combined_panel(ax, x_lines, gap_data, gap_keys_list, target_sl
 
                 r2_str = ">0.999" if r2 > 0.999 else f"{r2:.3f}"
                 c_str = format_c_term(c_param)
-                eq_texts.append(fr'$\bf{{{math_lbl}:}}$ $y = {a:.2f}x^{{-{b:.2f}}} {c_str} \ (R^2 = {r2_str})$')
+                eq_rhs = fr'$y = {a:.2f}x^{{-{b:.2f}}} {c_str} \ (R^2 = {r2_str})$'
+                eq_rows.append((short_lbl, color, eq_rhs))
             except Exception as e:
                 print(f"Warning: Could not fit CGF {short_lbl} curve - {e}")
-                eq_texts.append(fr'$\bf{{{math_lbl}:}}$ Fit Failed')
+                eq_rows.append((short_lbl, color, 'Fit Failed'))
         else:
-            eq_texts.append(fr'$\bf{{{math_lbl}:}}$ Not enough data')
+            eq_rows.append((short_lbl, color, 'Not enough data'))
 
     ax.set_xscale('log')
     filtered_x_vals = sorted([x for x in x_lines if x >= 5])
@@ -1334,11 +1355,7 @@ def plot_110m_cgf_combined_panel(ax, x_lines, gap_data, gap_keys_list, target_sl
             zorder=7
         )
 
-    ax.text(
-        0.97, 0.96, '\n'.join(eq_texts), transform=ax.transAxes, fontsize=14.5,
-        verticalalignment='top', horizontalalignment='right',
-        bbox=dict(boxstyle='round', facecolor='white', alpha=0.88, edgecolor='gray')
-    )
+    add_colored_eq_box(ax, eq_rows, fontsize=14.5, anchor=(0.97, 0.96), alpha=0.88)
     return cgf_handles, cgf_labels
 
 
@@ -1380,22 +1397,22 @@ if '110m_NRI' in data_cache and '110m_NRI' in data_cache_rl:
         if l not in tp_dict_cmp:
             tp_dict_cmp[l] = h
 
-    # Three stacked legend boxes in bottom-right panel (2, 1)
+    # Three stacked legend boxes in bottom-right panel (2, 1) with equal vertical padding
     leg_ax_cmp = axes_cmp[2, 1]
     leg_ax_cmp.axis('off')
 
     leg_tp = leg_ax_cmp.legend(
         tp_dict_cmp.values(), tp_dict_cmp.keys(),
-        loc='upper center', bbox_to_anchor=(0.5, 1.10),
-        ncol=1, fontsize=15.5, frameon=True, borderpad=0.55,
+        loc='upper center', bbox_to_anchor=(0.5, 1.07),
+        ncol=1, fontsize=15.5, frameon=True, borderpad=0.55, borderaxespad=0.0,
         title='Cover & Mean Fetch', title_fontsize=17
     )
     leg_ax_cmp.add_artist(leg_tp)
 
     leg_cgf = leg_ax_cmp.legend(
         cgf_handles_cmp, cgf_labels_cmp,
-        loc='center', bbox_to_anchor=(0.5, 0.43),
-        ncol=2, fontsize=15, frameon=True, borderpad=0.55,
+        loc='upper center', bbox_to_anchor=(0.5, 0.50),
+        ncol=2, fontsize=15, frameon=True, borderpad=0.55, borderaxespad=0.0,
         title='Canopy Gap Fractions (5 cm Interval)', title_fontsize=17
     )
     leg_ax_cmp.add_artist(leg_cgf)
@@ -1407,16 +1424,28 @@ if '110m_NRI' in data_cache and '110m_NRI' in data_cache_rl:
     )
     leg_slope = leg_ax_cmp.legend(
         [h_diamond_cmp], [TARGET_SLOPE_LEGEND_LABEL],
-        loc='lower center', bbox_to_anchor=(0.5, -0.15),
-        ncol=1, fontsize=14.5, frameon=True, borderpad=0.55
+        loc='lower center', bbox_to_anchor=(0.5, -0.12),
+        ncol=1, fontsize=14.5, frameon=True, borderpad=0.55, borderaxespad=0.0
     )
     leg_ax_cmp.add_artist(leg_slope)
 
     fig_cmp.suptitle(
-        'Landscape-Average Convergence:\nRandomized Transects vs. Random Points (and Randomized CGF Transects)',
+        'Landscape-Average Error Convergence:\nRandomized Transects and Random Point Sampling',
         fontsize=21, fontweight='bold', y=0.985
     )
     fig_cmp.tight_layout(rect=[0, 0.01, 1, 0.96], pad=0.4, h_pad=2.0, w_pad=2.0)
+
+    # Measure rendered legend frame extents and equalize vertical padding between boxes
+    fig_cmp.canvas.draw()
+    renderer_cmp = fig_cmp.canvas.get_renderer()
+    inv_leg_ax = leg_ax_cmp.transAxes.inverted()
+
+    b_tp = leg_tp.get_frame().get_window_extent(renderer_cmp).transformed(inv_leg_ax)
+    b_cgf = leg_cgf.get_frame().get_window_extent(renderer_cmp).transformed(inv_leg_ax)
+    b_slope = leg_slope.get_frame().get_window_extent(renderer_cmp).transformed(inv_leg_ax)
+
+    equal_gap = ((b_tp.y1 - b_slope.y0) - (b_tp.height + b_cgf.height + b_slope.height)) / 2.0
+    leg_cgf.set_bbox_to_anchor((0.5, b_tp.y0 - equal_gap), transform=leg_ax_cmp.transAxes)
 
     cmp_img_path = os.path.join(out_folder, '110m_Circular_Transects_vs_Points_CompactCGF.svg')
     plt.savefig(cmp_img_path, format='svg', dpi=300)
