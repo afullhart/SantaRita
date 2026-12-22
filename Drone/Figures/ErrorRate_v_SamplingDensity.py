@@ -566,22 +566,22 @@ for scale_name, csv_filename in csv_files.items():
     fig, axes = plt.subplots(nrows=2, ncols=2, figsize=(16, 11))
     master_lines, master_labels = [], []
 
-    res_bgr, l, lbl = plot_error_convergence(axes[0, 0], points, bgr_mae, bgr_rel, 'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    res_bgr, l, lbl = plot_error_convergence(axes[0, 0], points, bgr_mae, bgr_rel, 'Bare Ground Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     fit_results[scale_name]['Bare Ground Percentage'] = res_bgr['eq_text']
     fit_params[scale_name]['Bare Ground Percentage'] = res_bgr['params']
     master_lines.extend(l); master_labels.extend(lbl)
 
-    res_herb, l, lbl = plot_error_convergence(axes[0, 1], points, herb_mae, herb_rel, 'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    res_herb, l, lbl = plot_error_convergence(axes[0, 1], points, herb_mae, herb_rel, 'Herb Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     fit_results[scale_name]['Herb Cover Percentage'] = res_herb['eq_text']
     fit_params[scale_name]['Herb Cover Percentage'] = res_herb['params']
     master_lines.extend(l); master_labels.extend(lbl)
     
-    res_woody, l, lbl = plot_error_convergence(axes[1, 0], points, woody_mae, woody_rel, 'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    res_woody, l, lbl = plot_error_convergence(axes[1, 0], points, woody_mae, woody_rel, 'Woody Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     fit_results[scale_name]['Woody Cover Percentage'] = res_woody['eq_text']
     fit_params[scale_name]['Woody Cover Percentage'] = res_woody['params']
     master_lines.extend(l); master_labels.extend(lbl)
 
-    res_fetch, l, lbl = plot_error_convergence(axes[1, 1], points, fetch_mae, fetch_rel, 'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)')
+    res_fetch, l, lbl = plot_error_convergence(axes[1, 1], points, fetch_mae, fetch_rel, 'Mean Fetch', 'Number of Sampled Points', 'Absolute Error (m)')
     fit_results[scale_name]['Mean Fetch'] = res_fetch['eq_text']
     fit_params[scale_name]['Mean Fetch'] = res_fetch['params']
     master_lines.extend(l); master_labels.extend(lbl)
@@ -616,22 +616,22 @@ if '110m_NRI' in data_cache:
     summary_mae_label = 'Mean Absolute Error (110m NRI; 10m & 30m not shown)'
 
     _, l, lbl = plot_error_convergence(axes[0, 0], c_data['points'], c_data['bgr_mae'], None, 
-                   'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', 
+                   'Bare Ground Percentage', 'Number of Sampled Points', 'Absolute Error (pp)', 
                    combined_fits=fit_results, plot_secondary=False, extra_curves=get_extra_curves('Bare Ground Percentage'), mae_label=summary_mae_label, zoom_to_fit=True)
     master_lines.extend(l); master_labels.extend(lbl)
     
     _, l, lbl = plot_error_convergence(axes[0, 1], c_data['points'], c_data['herb_mae'], None,  
-                   'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', 
+                   'Herb Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)', 
                    combined_fits=fit_results, plot_secondary=False, extra_curves=get_extra_curves('Herb Cover Percentage'), mae_label=summary_mae_label, zoom_to_fit=True)
     master_lines.extend(l); master_labels.extend(lbl)
 
     _, l, lbl = plot_error_convergence(axes[1, 0], c_data['points'], c_data['woody_mae'], None, 
-                   'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', 
+                   'Woody Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)', 
                    combined_fits=fit_results, plot_secondary=False, extra_curves=get_extra_curves('Woody Cover Percentage'), mae_label=summary_mae_label, zoom_to_fit=True)
     master_lines.extend(l); master_labels.extend(lbl)
     
     _, l, lbl = plot_error_convergence(axes[1, 1], c_data['points'], c_data['fetch_mae'], None, 
-                   'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)', 
+                   'Mean Fetch', 'Number of Sampled Points', 'Absolute Error (m)', 
                    combined_fits=fit_results, plot_secondary=False, extra_curves=get_extra_curves('Mean Fetch'), mae_label=summary_mae_label, zoom_to_fit=True)
     master_lines.extend(l); master_labels.extend(lbl)
 
@@ -696,16 +696,16 @@ if '110m_NRI' in data_cache:
     fig_sub, axes_sub = plt.subplots(nrows=2, ncols=2, figsize=(16, 11))
     master_lines_sub = []
     
-    l = plot_subset_convergence(axes_sub[0, 0], c_points, bgr_mae_dict, 'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    l = plot_subset_convergence(axes_sub[0, 0], c_points, bgr_mae_dict, 'Bare Ground Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     master_lines_sub.extend(l)
     
-    l = plot_subset_convergence(axes_sub[0, 1], c_points, herb_mae_dict, 'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    l = plot_subset_convergence(axes_sub[0, 1], c_points, herb_mae_dict, 'Herb Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     master_lines_sub.extend(l)
     
-    l = plot_subset_convergence(axes_sub[1, 0], c_points, woody_mae_dict, 'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    l = plot_subset_convergence(axes_sub[1, 0], c_points, woody_mae_dict, 'Woody Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     master_lines_sub.extend(l)
     
-    l = plot_subset_convergence(axes_sub[1, 1], c_points, fetch_mae_dict, 'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)')
+    l = plot_subset_convergence(axes_sub[1, 1], c_points, fetch_mae_dict, 'Mean Fetch', 'Number of Sampled Points', 'Absolute Error (m)')
     master_lines_sub.extend(l)
 
     master_labels_sub = [line.get_label() for line in master_lines_sub]
@@ -756,25 +756,25 @@ if os.path.exists(rl_csv_path) and '110m_NRI' in data_cache:
     l = plot_comparison_convergence(axes_comp[0, 0], 
                                     c_data['points'], c_data['bgr_mae'], 'Pure Random Points', 
                                     points_rl, bgr_mae_rl, '1m Interval Random Lines', 
-                                    'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+                                    'Bare Ground Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     master_lines_comp.extend(l)
     
     l = plot_comparison_convergence(axes_comp[0, 1], 
                                     c_data['points'], c_data['herb_mae'], 'Pure Random Points', 
                                     points_rl, herb_mae_rl, '1m Interval Random Lines', 
-                                    'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+                                    'Herb Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     master_lines_comp.extend(l)
     
     l = plot_comparison_convergence(axes_comp[1, 0], 
                                     c_data['points'], c_data['woody_mae'], 'Pure Random Points', 
                                     points_rl, woody_mae_rl, '1m Interval Random Lines', 
-                                    'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+                                    'Woody Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     master_lines_comp.extend(l)
     
     l = plot_comparison_convergence(axes_comp[1, 1], 
                                     c_data['points'], c_data['fetch_mae'], 'Pure Random Points', 
                                     points_rl, fetch_mae_rl, '1m Interval Random Lines', 
-                                    'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)')
+                                    'Mean Fetch', 'Number of Sampled Points', 'Absolute Error (m)')
     master_lines_comp.extend(l)
 
     build_bottom_legend(fig_comp, master_lines_comp, [line.get_label() for line in master_lines_comp], num_cols=2, y_anchor=0.02)
@@ -879,22 +879,22 @@ for scale_name, csv_filename in rl_csv_files.items():
     fig_rl, axes_rl = plt.subplots(nrows=5, ncols=2, figsize=(18, 18))
     master_lines_rl, master_labels_rl = [], []
     
-    res_bgr, l, lbl = plot_error_convergence(axes_rl[0, 0], points_rl_all, bgr_mae, bgr_rel, 'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    res_bgr, l, lbl = plot_error_convergence(axes_rl[0, 0], points_rl_all, bgr_mae, bgr_rel, 'Bare Ground Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     fit_results_rl[scale_name]['Bare Ground Percentage'] = res_bgr['eq_text']
     fit_params_rl[scale_name]['Bare Ground Percentage'] = res_bgr['params']
     master_lines_rl.extend(l); master_labels_rl.extend(lbl)
     
-    res_herb, l, lbl = plot_error_convergence(axes_rl[1, 0], points_rl_all, herb_mae, herb_rel, 'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    res_herb, l, lbl = plot_error_convergence(axes_rl[1, 0], points_rl_all, herb_mae, herb_rel, 'Herb Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     fit_results_rl[scale_name]['Herb Cover Percentage'] = res_herb['eq_text']
     fit_params_rl[scale_name]['Herb Cover Percentage'] = res_herb['params']
     master_lines_rl.extend(l); master_labels_rl.extend(lbl)
     
-    res_woody, l, lbl = plot_error_convergence(axes_rl[1, 1], points_rl_all, woody_mae, woody_rel, 'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)')
+    res_woody, l, lbl = plot_error_convergence(axes_rl[1, 1], points_rl_all, woody_mae, woody_rel, 'Woody Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)')
     fit_results_rl[scale_name]['Woody Cover Percentage'] = res_woody['eq_text']
     fit_params_rl[scale_name]['Woody Cover Percentage'] = res_woody['params']
     master_lines_rl.extend(l); master_labels_rl.extend(lbl)
     
-    res_fetch, l, lbl = plot_error_convergence(axes_rl[2, 0], points_rl_all, fetch_mae, fetch_rel, 'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)')
+    res_fetch, l, lbl = plot_error_convergence(axes_rl[2, 0], points_rl_all, fetch_mae, fetch_rel, 'Mean Fetch', 'Number of Sampled Points', 'Absolute Error (m)')
     fit_results_rl[scale_name]['Mean Fetch'] = res_fetch['eq_text']
     fit_params_rl[scale_name]['Mean Fetch'] = res_fetch['params']
     master_lines_rl.extend(l); master_labels_rl.extend(lbl)
@@ -902,7 +902,7 @@ for scale_name, csv_filename in rl_csv_files.items():
     for i, cat in enumerate(gap_keys):
         r, c = gap_coords[i]
         cat_title = gap_data[cat]['title']
-        res_gap, l, lbl = plot_error_convergence(axes_rl[r, c], lines_rl_all, gap_data[cat]['mae'], gap_data[cat]['rel'], cat_title, 'Virtual Transect Length in Meters (Log Scale)', 'Absolute Error (pp)')
+        res_gap, l, lbl = plot_error_convergence(axes_rl[r, c], lines_rl_all, gap_data[cat]['mae'], gap_data[cat]['rel'], cat_title, 'Virtual Transect Length in Meters', 'Absolute Error (pp)')
         fit_results_rl[scale_name][cat_title] = res_gap['eq_text']
         fit_params_rl[scale_name][cat_title] = res_gap['params']
         master_lines_rl.extend(l); master_labels_rl.extend(lbl)
@@ -937,22 +937,22 @@ if '110m_NRI' in data_cache_rl:
     summary_mae_label_rl = 'Mean Absolute Error (110m NRI; 10m & 30m not shown)'
 
     _, l, lbl = plot_error_convergence(axes7[0, 0], c_data_rl['points'], c_data_rl['bgr_mae'], None, 
-                   'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', 
+                   'Bare Ground Percentage', 'Number of Sampled Points', 'Absolute Error (pp)', 
                    combined_fits=fit_results_rl, plot_secondary=False, extra_curves=get_extra_curves_rl('Bare Ground Percentage'), mae_label=summary_mae_label_rl, zoom_to_fit=True)
     master_lines7.extend(l); master_labels7.extend(lbl)
     
     _, l, lbl = plot_error_convergence(axes7[1, 0], c_data_rl['points'], c_data_rl['herb_mae'], None,  
-                   'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', 
+                   'Herb Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)', 
                    combined_fits=fit_results_rl, plot_secondary=False, extra_curves=get_extra_curves_rl('Herb Cover Percentage'), mae_label=summary_mae_label_rl, zoom_to_fit=True)
     master_lines7.extend(l); master_labels7.extend(lbl)
 
     _, l, lbl = plot_error_convergence(axes7[1, 1], c_data_rl['points'], c_data_rl['woody_mae'], None, 
-                   'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', 
+                   'Woody Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)', 
                    combined_fits=fit_results_rl, plot_secondary=False, extra_curves=get_extra_curves_rl('Woody Cover Percentage'), mae_label=summary_mae_label_rl, zoom_to_fit=True)
     master_lines7.extend(l); master_labels7.extend(lbl)
     
     _, l, lbl = plot_error_convergence(axes7[2, 0], c_data_rl['points'], c_data_rl['fetch_mae'], None, 
-                   'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)', 
+                   'Mean Fetch', 'Number of Sampled Points', 'Absolute Error (m)', 
                    combined_fits=fit_results_rl, plot_secondary=False, extra_curves=get_extra_curves_rl('Mean Fetch'), mae_label=summary_mae_label_rl, zoom_to_fit=True)
     master_lines7.extend(l); master_labels7.extend(lbl)
 
@@ -960,7 +960,7 @@ if '110m_NRI' in data_cache_rl:
         r, c = gap_coords[i]
         cat_title = c_data_rl['gap_data'][cat]['title']
         _, l, lbl = plot_error_convergence(axes7[r, c], c_data_rl['lines'], c_data_rl['gap_data'][cat]['mae'], None, 
-                     cat_title, 'Virtual Transect Length in Meters (Log Scale)', 'Absolute Error (pp)', 
+                     cat_title, 'Virtual Transect Length in Meters', 'Absolute Error (pp)', 
                      combined_fits=fit_results_rl, plot_secondary=False, extra_curves=get_extra_curves_rl(cat_title), mae_label=summary_mae_label_rl, zoom_to_fit=True)
         master_lines7.extend(l); master_labels7.extend(lbl)
 
@@ -1027,23 +1027,23 @@ if os.path.exists(rl_csv_path_110) and '110m_NRI' in data_cache_rl:
     fig_sub8, axes_sub8 = plt.subplots(nrows=5, ncols=2, figsize=(18, 18))
     master_lines_sub8 = []
     
-    l = plot_subset_convergence(axes_sub8[0, 0], c_points_rl, bgr_mae_dict, 'Bare Ground Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_COVER)
+    l = plot_subset_convergence(axes_sub8[0, 0], c_points_rl, bgr_mae_dict, 'Bare Ground Percentage', 'Number of Sampled Points', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_COVER)
     master_lines_sub8.extend(l)
     
-    l = plot_subset_convergence(axes_sub8[1, 0], c_points_rl, herb_mae_dict, 'Herb Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_COVER)
+    l = plot_subset_convergence(axes_sub8[1, 0], c_points_rl, herb_mae_dict, 'Herb Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_COVER)
     master_lines_sub8.extend(l)
     
-    l = plot_subset_convergence(axes_sub8[1, 1], c_points_rl, woody_mae_dict, 'Woody Cover Percentage', 'Number of Sampled Points (Log Scale)', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_COVER)
+    l = plot_subset_convergence(axes_sub8[1, 1], c_points_rl, woody_mae_dict, 'Woody Cover Percentage', 'Number of Sampled Points', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_COVER)
     master_lines_sub8.extend(l)
     
-    l = plot_subset_convergence(axes_sub8[2, 0], c_points_rl, fetch_mae_dict, 'Mean Fetch', 'Number of Sampled Points (Log Scale)', 'Absolute Error (m)', target_slope=TARGET_SLOPE_MF)
+    l = plot_subset_convergence(axes_sub8[2, 0], c_points_rl, fetch_mae_dict, 'Mean Fetch', 'Number of Sampled Points', 'Absolute Error (m)', target_slope=TARGET_SLOPE_MF)
     master_lines_sub8.extend(l)
     
     for i, cat in enumerate(gap_keys):
         r, c = gap_coords[i]
         cat_title = gap_cats[cat]
         gap_mae_dict = compute_mae_dict(bgr_masks, f'{cat}_L_', f'{cat}_Exact', c_lines_rl)
-        l = plot_subset_convergence(axes_sub8[r, c], c_lines_rl, gap_mae_dict, cat_title, 'Virtual Transect Length in Meters (Log Scale)', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_CGF)
+        l = plot_subset_convergence(axes_sub8[r, c], c_lines_rl, gap_mae_dict, cat_title, 'Virtual Transect Length in Meters', 'Absolute Error (pp)', target_slope=TARGET_SLOPE_CGF)
         master_lines_sub8.extend(l)
 
     # Deduplicate subset fit legend entries
@@ -1226,7 +1226,7 @@ def plot_110m_cgf_combined_panel(ax, x_lines, gap_data, gap_keys_list, target_sl
     """Plots all five 110 m CGF gap-length bins (empirical MAE datapoints + power-law fits)
     inside a single subplot."""
     ax.set_title('Canopy Gap Fractions (All Gap Bins)', fontsize=18, fontweight='bold')
-    ax.set_xlabel('Virtual Transect Length in Meters (Log Scale)', fontsize=16)
+    ax.set_xlabel('Virtual Transect Length in Meters', fontsize=16)
     ax.set_ylabel('Absolute Error (pp)', color='black', fontsize=16)
     ax.tick_params(axis='y', labelsize=14, labelcolor='black')
     ax.tick_params(axis='x', labelsize=14)
@@ -1379,7 +1379,7 @@ if '110m_NRI' in data_cache and '110m_NRI' in data_cache_rl:
             axes_cmp[r, c],
             c_rl_110_cmp['points'], c_rl_110_cmp[key],
             c_pts_110_cmp['points'], c_pts_110_cmp[key],
-            title, 'Number of Sampled Points (Log Scale)', y_lbl,
+            title, 'Number of Sampled Points', y_lbl,
             target_slope=t_slope
         )
         tp_handles_cmp.extend(h)
