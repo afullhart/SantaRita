@@ -515,17 +515,93 @@ for row, (prefix, title, scales, col_color) in enumerate(fig4_config):
             ax.set_xlabel("True Bare Ground (%)", fontsize=15)
 
 # ====================================================================
+# PLOTTING - FIGURE 5: 9-PANEL DRONE VALUES GRID (NO LPI: 4 TOP CENTERED / 5 BOTTOM)
+# ====================================================================
+plot_config_5 = [
+    ('BG', 'Total Bare\nGround (%)', ['5cm', '25cm', '50cm', '100cm', '200cm'], None),
+    ('Herb', 'Herbaceous\nCover (%)', ['5cm', '25cm', '50cm', '100cm', '200cm'], None),
+    ('Woody', 'Woody\nCover (%)', ['5cm', '25cm', '50cm', '100cm', '200cm'], None),
+    ('Fetch', 'Mean\nFetch (m)', ['5cm', '25cm', '50cm', '100cm', '200cm'], None),
+    ('Gap_0_24', 'Canopy Gap\n0-24 cm (%)', ['5cm'], 'steelblue'),
+    ('Gap_25_50', 'Canopy Gap\n25-50 cm (%)', ['5cm'], 'cadetblue'),
+    ('Gap_51_100', 'Canopy Gap\n51-100 cm (%)', ['5cm'], 'mediumseagreen'),
+    ('Gap_101_200', 'Canopy Gap\n101-200 cm (%)', ['5cm'], 'darkorange'),
+    ('Gap_gt_200', 'Canopy Gap\n+200 cm (%)', ['5cm'], 'firebrick')
+]
+
+fig5 = plt.figure(figsize=(11, 5.2))
+# 2x10 GridSpec: each subplot spans 2 columns so top row (4 plots) centers cleanly over bottom row (5 plots)
+gs5 = fig5.add_gridspec(2, 10, left=0.075, right=0.99, bottom=0.12, top=0.83, wspace=0.55, hspace=0.52)
+
+fig5.suptitle("Drone Imagery Metrics vs True Bare Ground (%)", fontsize=17, weight='bold', y=0.98)
+
+for idx, (prefix, title, scales, col_color) in enumerate(plot_config_5):
+    if idx < 4:
+        # Top row: 4 centered subplots (columns 1:3, 3:5, 5:7, 7:9)
+        ax = fig5.add_subplot(gs5[0, 1 + 2 * idx : 3 + 2 * idx])
+    else:
+        # Bottom row: 5 full-width subplots (columns 0:2, 2:4, 4:6, 6:8, 8:10)
+        bot_col = idx - 4
+        ax = fig5.add_subplot(gs5[1, 2 * bot_col : 2 * bot_col + 2])
+
+    letter = chr(ord('a') + idx)
+
+    if prefix == 'BG': true_col = 'True_BG_Mean'
+    elif prefix == 'Fetch': true_col = 'True_Fetch_Mean'
+    elif prefix == 'Herb': true_col = 'True_Herb_Mean'
+    elif prefix == 'Woody': true_col = 'True_Woody_Mean'
+    elif prefix.startswith('Gap'): true_col = f'True_{prefix}_Mean'
+
+    if true_col in mae_df.columns:
+        ax.plot(mae_df['True_BG_Mean'], mae_df[true_col], color='gray', linestyle='--', linewidth=2, label='Exact Value', zorder=1)
+
+    for scale in scales:
+        var_base = f'{prefix}_{scale}'
+        if f'{var_base}_Val' not in mae_df.columns:
+            continue
+
+        color = scale_colors[scale] if len(scales) > 1 else col_color
+        label = f'{scale}' if scale != '5cm' else '5cm'
+        line_kws = {'marker': 'o', 'color': color, 'linestyle': '-', 'linewidth': 2.5, 'markersize': 6}
+
+        ax.plot(mae_df['True_BG_Mean'], mae_df[f'{var_base}_Val'], label=label, **line_kws)
+
+    autoscale_y_robust(ax, force_zero=False)
+
+    title_str = r"$\mathbf{" + letter + r".}$ " + title
+    ax.set_title(title_str, fontsize=14, pad=8)
+    ax.axvline(50, color='gray', linestyle=':', linewidth=2)
+    ax.set_xlim(0, 100)
+    ax.set_xticks(np.arange(0, 81, 20))
+
+    ax.tick_params(axis='both', which='major', labelsize=7.5)
+    ax.grid(True, alpha=0.3)
+
+    if ax.get_legend_handles_labels()[0]:
+        ax.legend(loc='upper right', fontsize=7.5, handlelength=1.0, borderpad=0.2, labelspacing=0.1, handletextpad=0.4, framealpha=0.7)
+
+    # Center the shared x-axis label under the middle bottom-row subplot (idx == 6)
+    if idx == 6:
+        ax.set_xlabel("True Bare Ground (%)", fontsize=15, weight='bold')
+    else:
+        ax.set_xlabel("")
+
+fig5.supylabel("Fraction % (or, m for Mean Fetch)", fontsize=14, weight='bold', x=0.015)
+
+# ====================================================================
 # 6. EXPORT
 # ====================================================================
 img_path1 = os.path.join(base_dir, 'Drone_Metrics_MultiScale.svg')
 img_path2 = os.path.join(base_dir, 'Drone_Metrics_Values_2x5.svg')
 img_path3 = os.path.join(base_dir, 'Drone_Cover_Metrics.svg')
 img_path4 = os.path.join(base_dir, 'Drone_Spatial_Metrics.svg')
+img_path5 = os.path.join(base_dir, 'Drone_Metrics_Values_NoLPI.svg')
 
 fig1.savefig(img_path1, format='svg', dpi=300, bbox_inches='tight')
 fig2.savefig(img_path2, format='svg', dpi=300, bbox_inches='tight')
 fig3.savefig(img_path3, format='svg', dpi=300, bbox_inches='tight')
 fig4.savefig(img_path4, format='svg', dpi=300, bbox_inches='tight')
+fig5.savefig(img_path5, format='svg', dpi=300, bbox_inches='tight')
 
 print("All figures successfully saved as SVG.")
 plt.show()
