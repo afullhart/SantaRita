@@ -131,6 +131,30 @@ for bin_val, group in df.groupby('BG_Bin', observed=False):
 # Create final dataframe and drop any bins that ended up empty or NaN
 mae_df = pd.DataFrame(results).dropna(subset=['True_BG_Mean']).sort_values('True_BG_Mean')
 
+def aggregate_by_own_cover(df_in, prefix, exact_col, nri_prefix, scales, bin_edges):
+    """Bins a cover metric by its own exact 5% cover intervals and aggregates Val, MAE, MRE, and Bias."""
+    bin_series = pd.cut(df_in[exact_col], bins=bin_edges, include_lowest=True, right=False)
+    rows = []
+    for bin_val, group in df_in.groupby(bin_series, observed=False):
+        if group.empty:
+            continue
+        d = {
+            'True_Mean': group[exact_col].mean(),
+            'Sample_Size': len(group),
+            'Bin_Center': bin_val.mid
+        }
+        for scale in scales:
+            csv_scale = '0cm' if scale == '5cm' else scale
+            nri_col = f'{nri_prefix}_{csv_scale}_Pct'
+            err_col = f'{prefix}_{scale}_Error'
+            if nri_col in group.columns and err_col in group.columns:
+                d[f'{prefix}_{scale}_Val'] = group[nri_col].mean()
+                d[f'{prefix}_{scale}_MAE'] = group[err_col].abs().mean()
+                d[f'{prefix}_{scale}_MRE'] = calc_mre(group[err_col], group[exact_col])
+                d[f'{prefix}_{scale}_Bias'] = group[err_col].mean()
+        rows.append(d)
+    return pd.DataFrame(rows).dropna(subset=['True_Mean']).sort_values('True_Mean')
+
 # ====================================================================
 # 4. HELPER: ROBUST Y-AXIS AUTOSCALING
 # ====================================================================
@@ -353,7 +377,7 @@ for idx, (prefix, title, scales, col_color) in enumerate(plot_config_2):
 fig2.supylabel("Fraction % (or, m for Mean Fetch)", fontsize=14, weight='bold')
 
 # ====================================================================
-# PLOTTING - FIGURE 3: COVER METRICS (BG, HERB, WOODY)
+# PLOTTING - FIGURE 3: COVER METRICS (BG, HERB, WOODY) ACROSS BGR
 # ====================================================================
 plt.rcdefaults() # Reset rcParams to avoid constrained_layout squishing from Figure 2
 
@@ -589,6 +613,93 @@ for idx, (prefix, title, scales, col_color) in enumerate(plot_config_5):
 fig5.supylabel("Sampled Value (% or m for MF)", fontsize=14, weight='bold', x=0.015)
 
 # ====================================================================
+# PLOTTING - FIGURE 6: COVER METRICS ACROSS RESPECTIVE COVER GRADIENTS
+# ====================================================================
+fig6_config = [
+    ('BG',    'Exact_BGR_Pct',   'NRI_BGR',   'Total Bare Ground (%)', 'True Bare Ground (%)',       cover_scales),
+    ('Herb',  'Exact_Herb_Pct',  'NRI_Herb',  'Herbaceous Cover (%)',  'True Herbaceous Cover (%)',  cover_scales),
+    ('Woody', 'Exact_Woody_Pct', 'NRI_Woody', 'Woody Cover (%)',       'True Woody Cover (%)',       cover_scales)
+]
+
+fig6, axes6 = plt.subplots(3, 4, figsize=(16, 13), constrained_layout=True)
+fig6.suptitle("  Drone Imagery Cover Metrics Across Respective Cover Gradients", fontsize=20, weight='bold')
+
+for row, (prefix, exact_col, nri_prefix, y_title, x_label, scales) in enumerate(fig6_config):
+    ax_val = axes6[row, 0]
+    ax_mae = axes6[row, 1]
+    ax_mre = axes6[row, 2]
+    ax_bias = axes6[row, 3]
+
+    if exact_col not in df.columns:
+        continue
+
+    sub_df = aggregate_by_own_cover(df, prefix, exact_col, nri_prefix, scales, bins)
+
+    # 1:1 Exact Reference Line for each metric's own cover gradient
+    ax_val.plot(sub_df['True_Mean'], sub_df['True_Mean'], color='gray', linestyle='--', linewidth=2, label='Exact True Value', zorder=1)
+
+    for scale in scales:
+        var_base = f'{prefix}_{scale}'
+        if f'{var_base}_Val' not in sub_df.columns:
+            continue
+
+        color = scale_colors[scale]
+        label_name = f'{scale} Point' if scale != '5cm' else '5cm Point'
+        line_kws = {'marker': 'o', 'color': color, 'linestyle': '-', 'linewidth': 2.5, 'markersize': 7}
+
+        ax_val.plot(sub_df['True_Mean'], sub_df[f'{var_base}_Val'], label=label_name, **line_kws)
+        ax_mae.plot(sub_df['True_Mean'], sub_df[f'{var_base}_MAE'], **line_kws)
+        ax_mre.plot(sub_df['True_Mean'], sub_df[f'{var_base}_MRE'], **line_kws)
+        ax_bias.plot(sub_df['True_Mean'], sub_df[f'{var_base}_Bias'], **line_kws)
+
+    autoscale_y_robust(ax_val, force_zero=False)
+    autoscale_y_robust(ax_mae, force_zero=False)
+    autoscale_y_robust(ax_mre, force_zero=False)
+    autoscale_y_robust(ax_bias, force_zero=True)
+
+    for ax in [ax_val, ax_mae, ax_mre, ax_bias]:
+        ax.set_xlim(0, 100)
+        ax.set_xticks(np.arange(0, 81, 20))
+        ax.axvline(50, color='gray', linestyle=':', linewidth=2)
+        ax.set_xlabel(x_label, fontsize=13, weight='bold')
+
+    ax_val.set_ylabel(y_title, fontsize=13, weight='bold')
+    ax_val.grid(True, alpha=0.3)
+
+    if row == 0:
+        ax_val.legend(loc='upper right', fontsize=10)
+
+    # Secondary axis for each cover metric's own bin sample size histogram
+    ax_twin = ax_val.twinx()
+    ax_twin.bar(sub_df['Bin_Center'], sub_df['Sample_Size'], width=4.5, color='gray', alpha=0.25, zorder=0)
+    max_n = sub_df['Sample_Size'].max()
+    top_lim = max(75, int(np.ceil(max_n * 1.35 / 10) * 10))
+    ytick_max = max(40, int(np.ceil(max_n / 10) * 10))
+    ax_twin.set_ylim(0, top_lim)
+    ax_twin.set_yticks(np.arange(0, ytick_max + 1, 10))
+    ax_twin.tick_params(axis='y', direction='in', pad=-15, labelsize=9)
+    for label in ax_twin.get_yticklabels():
+        label.set_horizontalalignment('right')
+
+    ax_twin.set_ylabel("Bin Sample Size", fontsize=10, rotation=270, labelpad=15)
+
+    # Ensure bars stay behind the main plot lines
+    ax_val.set_zorder(ax_twin.get_zorder() + 1)
+    ax_val.patch.set_visible(False)
+
+    ax_mae.grid(True, alpha=0.3)
+    ax_mre.grid(True, alpha=0.3)
+
+    ax_bias.axhline(0, color='gray', linestyle='--', linewidth=1.5)
+    ax_bias.grid(True, alpha=0.3)
+
+    if row == 0:
+        ax_val.set_title("Sampled Value", fontsize=15, pad=12)
+        ax_mae.set_title("Mean Absolute Error", fontsize=15, pad=12)
+        ax_mre.set_title("Mean Relative Error (%)", fontsize=15, pad=12)
+        ax_bias.set_title("Mean Bias", fontsize=15, pad=12)
+
+# ====================================================================
 # 6. EXPORT
 # ====================================================================
 img_path1 = os.path.join(base_dir, 'Drone_Metrics_MultiScale.svg')
@@ -596,12 +707,14 @@ img_path2 = os.path.join(base_dir, 'Drone_Metrics_Values_2x5.svg')
 img_path3 = os.path.join(base_dir, 'Drone_Cover_Metrics.svg')
 img_path4 = os.path.join(base_dir, 'Drone_Spatial_Metrics.svg')
 img_path5 = os.path.join(base_dir, 'Drone_Metrics_Values_NoLPI.svg')
+img_path6 = os.path.join(base_dir, 'Drone_Cover_Metrics_RespectiveGradients.svg')
 
 fig1.savefig(img_path1, format='svg', dpi=300, bbox_inches='tight')
 fig2.savefig(img_path2, format='svg', dpi=300, bbox_inches='tight')
 fig3.savefig(img_path3, format='svg', dpi=300, bbox_inches='tight')
 fig4.savefig(img_path4, format='svg', dpi=300, bbox_inches='tight')
 fig5.savefig(img_path5, format='svg', dpi=300, bbox_inches='tight')
+fig6.savefig(img_path6, format='svg', dpi=300, bbox_inches='tight')
 
 print("All figures successfully saved as SVG.")
 plt.show()
