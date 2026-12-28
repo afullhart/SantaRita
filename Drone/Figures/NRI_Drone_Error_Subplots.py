@@ -529,10 +529,10 @@ for row, (prefix, title, scales, col_color) in enumerate(fig4_config):
     ax_bias.grid(True, alpha=0.3)
 
     if row == 0:
-        ax_val.set_title("Sampled Value", fontsize=18, pad=12)
-        ax_mae.set_title("Mean Absolute Error", fontsize=18, pad=12)
-        ax_mre.set_title("Mean Relative Error (%)", fontsize=18, pad=12)
-        ax_bias.set_title("Mean Bias", fontsize=18, pad=12)
+        ax_val.set_title("Sampled Value", fontsize=16, weight='bold', pad=12)
+        ax_mae.set_title("Mean Absolute Error", fontsize=16, weight='bold', pad=12)
+        ax_mre.set_title("Mean Relative Error (%)", fontsize=16, weight='bold', pad=12)
+        ax_bias.set_title("Mean Bias", fontsize=16, weight='bold', pad=12)
 
     if row == 5:
         for ax in [ax_val, ax_mae, ax_mre, ax_bias]:
@@ -694,10 +694,10 @@ for row, (prefix, exact_col, nri_prefix, y_title, x_label, scales) in enumerate(
     ax_bias.grid(True, alpha=0.3)
 
     if row == 0:
-        ax_val.set_title("Sampled Value", fontsize=15, pad=12)
-        ax_mae.set_title("Mean Absolute Error", fontsize=15, pad=12)
-        ax_mre.set_title("Mean Relative Error (%)", fontsize=15, pad=12)
-        ax_bias.set_title("Mean Bias", fontsize=15, pad=12)
+        ax_val.set_title("Sampled Value", fontsize=13, weight='bold', pad=12)
+        ax_mae.set_title("Mean Absolute Error", fontsize=13, weight='bold', pad=12)
+        ax_mre.set_title("Mean Relative Error (%)", fontsize=13, weight='bold', pad=12)
+        ax_bias.set_title("Mean Bias", fontsize=13, weight='bold', pad=12)
 
 # ====================================================================
 # 6. EXPORT
