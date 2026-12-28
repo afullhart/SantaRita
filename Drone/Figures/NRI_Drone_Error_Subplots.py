@@ -586,7 +586,7 @@ for idx, (prefix, title, scales, col_color) in enumerate(plot_config_5):
     else:
         ax.set_xlabel("")
 
-fig5.supylabel("Fraction % (or, m for Mean Fetch)", fontsize=14, weight='bold', x=0.015)
+fig5.supylabel("Sampled % (or, m for Mean Fetch)", fontsize=14, weight='bold', x=0.015)
 
 # ====================================================================
 # 6. EXPORT
@@ -605,3 +605,4 @@ fig5.savefig(img_path5, format='svg', dpi=300, bbox_inches='tight')
 
 print("All figures successfully saved as SVG.")
 plt.show()
+
