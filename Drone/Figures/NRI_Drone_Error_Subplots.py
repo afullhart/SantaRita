@@ -346,7 +346,7 @@ for idx, (prefix, title, scales, col_color) in enumerate(plot_config_2):
             
     if row == 1:
         if col == 2:
-            ax.set_xlabel("True Bare Ground (%)", fontsize=15, weight='bold') 
+            ax.set_xlabel("True Bare Ground (%)", fontsize=14, weight='bold') 
         else:
             ax.set_xlabel("")
 
@@ -439,7 +439,7 @@ for row, (prefix, title, scales, col_color) in enumerate(fig3_config):
 
     if row == 2:
         for ax in [ax_val, ax_mae, ax_mre, ax_bias]:
-            ax.set_xlabel("True Bare Ground (%)", fontsize=12)
+            ax.set_xlabel("True Bare Ground (%)", fontsize=13, weight='bold')
 
 # ====================================================================
 # PLOTTING - FIGURE 4: SPATIAL METRICS (FETCH, GAPS)
@@ -512,7 +512,7 @@ for row, (prefix, title, scales, col_color) in enumerate(fig4_config):
 
     if row == 5:
         for ax in [ax_val, ax_mae, ax_mre, ax_bias]:
-            ax.set_xlabel("True Bare Ground (%)", fontsize=15)
+            ax.set_xlabel("True Bare Ground (%)", fontsize=16, weight='bold')
 
 # ====================================================================
 # PLOTTING - FIGURE 5: 9-PANEL DRONE VALUES GRID (NO LPI: 4 TOP CENTERED / 5 BOTTOM)
@@ -582,11 +582,11 @@ for idx, (prefix, title, scales, col_color) in enumerate(plot_config_5):
 
     # Center the shared x-axis label under the middle bottom-row subplot (idx == 6)
     if idx == 6:
-        ax.set_xlabel("True Bare Ground (%)", fontsize=15, weight='bold')
+        ax.set_xlabel("True Bare Ground (%)", fontsize=14, weight='bold')
     else:
         ax.set_xlabel("")
 
-fig5.supylabel("Sampled % (or, m for Mean Fetch)", fontsize=14, weight='bold', x=0.015)
+fig5.supylabel("Sampled Value (% or m for MF)", fontsize=14, weight='bold', x=0.015)
 
 # ====================================================================
 # 6. EXPORT
@@ -605,4 +605,3 @@ fig5.savefig(img_path5, format='svg', dpi=300, bbox_inches='tight')
 
 print("All figures successfully saved as SVG.")
 plt.show()
-
