@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 # ====================================================================
 base_dir = r'C:\Users\andre'
 csv_path = r'C:\Users\andre\ScatterPlots\SRER_NRI_Plots_110m.csv'
+csv_path_random = r'C:\Users\andre\ScatterPlots\SRER_NRI_Plots_110m_Random.csv'
 
 os.makedirs(base_dir, exist_ok=True)
 
@@ -155,6 +156,29 @@ def aggregate_by_own_cover(df_in, prefix, exact_col, nri_prefix, scales, bin_edg
         rows.append(d)
     return pd.DataFrame(rows).dropna(subset=['True_Mean']).sort_values('True_Mean')
 
+def aggregate_by_own_cover_random(df_in, exact_col, pt_prefix, pt_counts, bin_edges):
+    """Bins a random-point cover metric by its own exact 5% cover intervals and aggregates Val, MAE, MRE, and Bias."""
+    bin_series = pd.cut(df_in[exact_col], bins=bin_edges, include_lowest=True, right=False)
+    rows = []
+    for bin_val, group in df_in.groupby(bin_series, observed=False):
+        if group.empty:
+            continue
+        d = {
+            'True_Mean': group[exact_col].mean(),
+            'Sample_Size': len(group),
+            'Bin_Center': bin_val.mid
+        }
+        for pt in pt_counts:
+            val_col = f'{pt_prefix}_{pt}'
+            if val_col in group.columns:
+                err_series = group[val_col] - group[exact_col]
+                d[f'pt_{pt}_Val'] = group[val_col].mean()
+                d[f'pt_{pt}_MAE'] = err_series.abs().mean()
+                d[f'pt_{pt}_MRE'] = calc_mre(err_series, group[exact_col])
+                d[f'pt_{pt}_Bias'] = err_series.mean()
+        rows.append(d)
+    return pd.DataFrame(rows).dropna(subset=['True_Mean']).sort_values('True_Mean')
+
 # ====================================================================
 # 4. HELPER: ROBUST Y-AXIS AUTOSCALING
 # ====================================================================
@@ -265,7 +289,7 @@ for col, (prefix, title, scales, col_color) in enumerate(plot_config_1):
         ax_twin = ax_val.twinx()
         ax_twin.bar(mae_df['Bin_Center'], mae_df['Sample_Size'], width=4.5, color='gray', alpha=0.25, zorder=0)
         ax_twin.set_ylim(0, 75) # Scale y-axis up to 75 so the max bars stretch closer to the legend
-        ax_twin.set_yticks([0, 10, 20, 30, 40])
+        ax_twin.set_yticks([10, 20, 30, 40])
         # Place ticks inside to prevent layout collision; push labels slightly inside too
         ax_twin.tick_params(axis='y', direction='in', pad=-15, labelsize=9)
         for label in ax_twin.get_yticklabels():
@@ -437,7 +461,7 @@ for row, (prefix, title, scales, col_color) in enumerate(fig3_config):
         ax_twin = ax_val.twinx()
         ax_twin.bar(mae_df['Bin_Center'], mae_df['Sample_Size'], width=4.5, color='gray', alpha=0.25, zorder=0)
         ax_twin.set_ylim(0, 75) # Scale y-axis up to 75 so the max bars stretch closer to the legend
-        ax_twin.set_yticks([0, 10, 20, 30, 40])
+        ax_twin.set_yticks([10, 20, 30, 40])
         # Place ticks inside to prevent layout collision; push labels slightly inside too
         ax_twin.tick_params(axis='y', direction='in', pad=-15, labelsize=9)
         for label in ax_twin.get_yticklabels():
@@ -676,7 +700,117 @@ for row, (prefix, exact_col, nri_prefix, y_title, x_label, scales) in enumerate(
     top_lim = max(75, int(np.ceil(max_n * 1.35 / 10) * 10))
     ytick_max = max(40, int(np.ceil(max_n / 10) * 10))
     ax_twin.set_ylim(0, top_lim)
-    ax_twin.set_yticks(np.arange(0, ytick_max + 1, 10))
+    ax_twin.set_yticks(np.arange(10, ytick_max + 1, 10))
+    ax_twin.tick_params(axis='y', direction='in', pad=-15, labelsize=9)
+    for label in ax_twin.get_yticklabels():
+        label.set_horizontalalignment('right')
+
+    ax_twin.set_ylabel("Bin Sample Size", fontsize=10, rotation=270, labelpad=15)
+
+    # Ensure bars stay behind the main plot lines
+    ax_val.set_zorder(ax_twin.get_zorder() + 1)
+    ax_val.patch.set_visible(False)
+
+    ax_mae.grid(True, alpha=0.3)
+    ax_mre.grid(True, alpha=0.3)
+
+    ax_bias.axhline(0, color='gray', linestyle='--', linewidth=1.5)
+    ax_bias.grid(True, alpha=0.3)
+
+    if row == 0:
+        ax_val.set_title("Sampled Value", fontsize=13, weight='bold', pad=12)
+        ax_mae.set_title("Mean Absolute Error", fontsize=13, weight='bold', pad=12)
+        ax_mre.set_title("Mean Relative Error (%)", fontsize=13, weight='bold', pad=12)
+        ax_bias.set_title("Mean Bias", fontsize=13, weight='bold', pad=12)
+
+# ====================================================================
+# PLOTTING - FIGURE 7: COVER METRICS ACROSS RESPECTIVE GRADIENTS (RANDOM POINTS)
+# ====================================================================
+df_rand = pd.read_csv(csv_path_random)
+available_rand_pts = sorted([int(c.split('_')[-1]) for c in df_rand.columns if c.startswith('BGR_pt_')])
+print(f"Available point counts in SRER_NRI_Plots_110m_Random.csv: {available_rand_pts}")
+
+# Match each Fig 6 transect interval's exact point total (150 m total transect length)
+# to the closest available random-point column using N^(-0.5) sampling-error distance
+# (picks exact match if present; resolves ties to the column closest in binomial error: [5000, 700, 300, 200, 70])
+target_interval_pts = [
+    ('5cm',   3000),
+    ('25cm',  600),
+    ('50cm',  300),
+    ('100cm', 150),
+    ('200cm', 75),
+]
+plot_rand_pts = []
+rand_pt_colors = {}
+for interval_lbl, target_n in target_interval_pts:
+    closest_pt = min(available_rand_pts, key=lambda p: abs(p ** -0.5 - target_n ** -0.5))
+    print(f"  Fig 7 match: {interval_lbl} ({target_n} pts) -> {closest_pt} Points")
+    if closest_pt not in plot_rand_pts:
+        plot_rand_pts.append(closest_pt)
+        rand_pt_colors[closest_pt] = scale_colors[interval_lbl]
+
+fig7_config = [
+    ('BGR_Exact',       'BGR_pt',       'Total Bare Ground (%)', 'True Bare Ground (%)'),
+    ('Herb_Pct_Exact',  'Herb_Pct_pt',  'Herbaceous Cover (%)',  'True Herbaceous Cover (%)'),
+    ('Woody_Pct_Exact', 'Woody_Pct_pt', 'Woody Cover (%)',       'True Woody Cover (%)')
+]
+
+fig7, axes7 = plt.subplots(3, 4, figsize=(16, 13), constrained_layout=True)
+fig7.suptitle("  Drone Imagery Cover Metrics Across Respective Cover Gradients (Random Points)", fontsize=20, weight='bold')
+
+for row, (exact_col, pt_prefix, y_title, x_label) in enumerate(fig7_config):
+    ax_val = axes7[row, 0]
+    ax_mae = axes7[row, 1]
+    ax_mre = axes7[row, 2]
+    ax_bias = axes7[row, 3]
+
+    if exact_col not in df_rand.columns:
+        continue
+
+    sub_df = aggregate_by_own_cover_random(df_rand, exact_col, pt_prefix, plot_rand_pts, bins)
+
+    # 1:1 Exact Reference Line for each metric's own cover gradient
+    ax_val.plot(sub_df['True_Mean'], sub_df['True_Mean'], color='gray', linestyle='--', linewidth=2, label='Exact True Value', zorder=1)
+
+    for pt in plot_rand_pts:
+        if f'pt_{pt}_Val' not in sub_df.columns:
+            continue
+
+        color = rand_pt_colors[pt]
+        label_name = f'{pt} Points'
+        line_kws = {'marker': 'o', 'color': color, 'linestyle': '-', 'linewidth': 2.5, 'markersize': 7}
+
+        ax_val.plot(sub_df['True_Mean'], sub_df[f'pt_{pt}_Val'], label=label_name, **line_kws)
+        ax_mae.plot(sub_df['True_Mean'], sub_df[f'pt_{pt}_MAE'], **line_kws)
+        ax_mre.plot(sub_df['True_Mean'], sub_df[f'pt_{pt}_MRE'], **line_kws)
+        ax_bias.plot(sub_df['True_Mean'], sub_df[f'pt_{pt}_Bias'], **line_kws)
+
+    autoscale_y_robust(ax_val, force_zero=False)
+    autoscale_y_robust(ax_mae, force_zero=False)
+    autoscale_y_robust(ax_mre, force_zero=False)
+    autoscale_y_robust(ax_bias, force_zero=True)
+
+    for ax in [ax_val, ax_mae, ax_mre, ax_bias]:
+        ax.set_xlim(0, 100)
+        ax.set_xticks(np.arange(0, 81, 20))
+        ax.axvline(50, color='gray', linestyle=':', linewidth=2)
+        ax.set_xlabel(x_label, fontsize=13, weight='bold')
+
+    ax_val.set_ylabel(y_title, fontsize=13, weight='bold')
+    ax_val.grid(True, alpha=0.3)
+
+    if row == 0:
+        ax_val.legend(loc='upper right', fontsize=10)
+
+    # Secondary axis for each cover metric's own bin sample size histogram
+    ax_twin = ax_val.twinx()
+    ax_twin.bar(sub_df['Bin_Center'], sub_df['Sample_Size'], width=4.5, color='gray', alpha=0.25, zorder=0)
+    max_n = sub_df['Sample_Size'].max()
+    top_lim = max(75, int(np.ceil(max_n * 1.35 / 10) * 10))
+    ytick_max = max(40, int(np.ceil(max_n / 10) * 10))
+    tick_step = 10 if ytick_max <= 60 else (20 if ytick_max <= 120 else max(50, int(np.ceil(ytick_max / 5 / 10) * 10)))
+    ax_twin.set_ylim(0, top_lim)
+    ax_twin.set_yticks(np.arange(tick_step, ytick_max + 1, tick_step))
     ax_twin.tick_params(axis='y', direction='in', pad=-15, labelsize=9)
     for label in ax_twin.get_yticklabels():
         label.set_horizontalalignment('right')
@@ -708,6 +842,7 @@ img_path3 = os.path.join(base_dir, 'Drone_Cover_Metrics.svg')
 img_path4 = os.path.join(base_dir, 'Drone_Spatial_Metrics.svg')
 img_path5 = os.path.join(base_dir, 'Drone_Metrics_Values_NoLPI.svg')
 img_path6 = os.path.join(base_dir, 'Drone_Cover_Metrics_RespectiveGradients.svg')
+img_path7 = os.path.join(base_dir, 'Drone_Cover_Metrics_RespectiveGradients_Random.svg')
 
 fig1.savefig(img_path1, format='svg', dpi=300, bbox_inches='tight')
 fig2.savefig(img_path2, format='svg', dpi=300, bbox_inches='tight')
@@ -715,6 +850,7 @@ fig3.savefig(img_path3, format='svg', dpi=300, bbox_inches='tight')
 fig4.savefig(img_path4, format='svg', dpi=300, bbox_inches='tight')
 fig5.savefig(img_path5, format='svg', dpi=300, bbox_inches='tight')
 fig6.savefig(img_path6, format='svg', dpi=300, bbox_inches='tight')
+fig7.savefig(img_path7, format='svg', dpi=300, bbox_inches='tight')
 
 print("All figures successfully saved as SVG.")
 plt.show()
