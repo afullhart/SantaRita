@@ -543,8 +543,26 @@ for row, (prefix, title, scales, col_color) in enumerate(fig4_config):
     ax_val.set_ylabel(title, fontsize=16, weight='bold') 
     ax_val.grid(True, alpha=0.3)
     
-    # Legend targeting: Place legend in lower right for ALL subplots in the first column
-    ax_val.legend(loc='lower right', fontsize=12)
+    # Place legend in upper left so it clears the secondary y-axis ticks
+    ax_val.legend(loc='upper left', fontsize=10, framealpha=0.4)
+
+    # Secondary axis for the BGR bin sample size histogram (matching Figure 6)
+    ax_twin = ax_val.twinx()
+    ax_twin.bar(mae_df['Bin_Center'], mae_df['Sample_Size'], width=4.5, color='gray', alpha=0.25, zorder=0)
+    max_n = mae_df['Sample_Size'].max()
+    top_lim = max(75, int(np.ceil(max_n * 1.35 / 10) * 10))
+    ytick_max = max(40, int(np.ceil(max_n / 10) * 10))
+    ax_twin.set_ylim(0, top_lim)
+    ax_twin.set_yticks(np.arange(10, ytick_max + 1, 10))
+    ax_twin.tick_params(axis='y', direction='in', pad=-18, labelsize=10)
+    for label in ax_twin.get_yticklabels():
+        label.set_horizontalalignment('right')
+
+    ax_twin.set_ylabel("Bin Sample Size", fontsize=12, rotation=270, labelpad=16)
+
+    # Ensure bars stay behind the main plot lines
+    ax_val.set_zorder(ax_twin.get_zorder() + 1)
+    ax_val.patch.set_visible(False)
 
     ax_mae.grid(True, alpha=0.3)
     ax_mre.grid(True, alpha=0.3)
