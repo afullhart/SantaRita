@@ -511,9 +511,9 @@ for row, (prefix, title, scales, col_color) in enumerate(fig4_config):
     ax_bias = axes4[row, 3]
 
     if prefix == 'Fetch':
-        ax_val.plot(mae_df['True_BG_Mean'], mae_df['True_Fetch_Mean'], color='gray', linestyle='--', linewidth=2, label='Exact True Value', zorder=1)
+        ax_val.plot(mae_df['True_BG_Mean'], mae_df['True_Fetch_Mean'], color='gray', linestyle='--', linewidth=2, label='Exact Value', zorder=1)
     elif prefix.startswith('Gap'):
-        ax_val.plot(mae_df['True_BG_Mean'], mae_df[f'True_{prefix}_Mean'], color='gray', linestyle='--', linewidth=2, label='Exact True Value', zorder=1)
+        ax_val.plot(mae_df['True_BG_Mean'], mae_df[f'True_{prefix}_Mean'], color='gray', linestyle='--', linewidth=2, label='Exact Value', zorder=1)
 
     for scale in scales:
         var_base = f'{prefix}_{scale}'
@@ -543,8 +543,8 @@ for row, (prefix, title, scales, col_color) in enumerate(fig4_config):
     ax_val.set_ylabel(title, fontsize=16, weight='bold') 
     ax_val.grid(True, alpha=0.3)
     
-    # Place legend in upper left so it clears the secondary y-axis ticks
-    ax_val.legend(loc='upper left', fontsize=10, framealpha=0.4)
+    # Place legend in upper left so it clears both the rising curves and secondary y-axis ticks
+    ax_val.legend(loc='upper left', fontsize=10)
 
     # Secondary axis for the BGR bin sample size histogram (matching Figure 6)
     ax_twin = ax_val.twinx()
@@ -678,7 +678,7 @@ for row, (prefix, exact_col, nri_prefix, y_title, x_label, scales) in enumerate(
     sub_df = aggregate_by_own_cover(df, prefix, exact_col, nri_prefix, scales, bins)
 
     # 1:1 Exact Reference Line for each metric's own cover gradient
-    ax_val.plot(sub_df['True_Mean'], sub_df['True_Mean'], color='gray', linestyle='--', linewidth=2, label='Exact True Value', zorder=1)
+    ax_val.plot(sub_df['True_Mean'], sub_df['True_Mean'], color='gray', linestyle='--', linewidth=2, label='Exact Value', zorder=1)
 
     for scale in scales:
         var_base = f'{prefix}_{scale}'
